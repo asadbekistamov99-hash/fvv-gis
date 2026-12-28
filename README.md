@@ -8,7 +8,7 @@ O‘zbekiston uchun mustaqil ishlab chiqilgan **React + TypeScript + Vite + Tail
 
 - **UI va Navigatsiya**: React 19, TypeScript, Tailwind CSS v4 (yuqori kontrastli maritime-teal/navy palitra, yorug‘/qorong‘i mavzu), Lucide ikonkalari, `Noto Sans` & `Space Grotesk` shriftlari (`uz` / `ru` / `en`).
 - **Xarita va GIS**: `maplibre-gl` (OpenFreeMap / OpenStreetMap vektor tayllari) va offline rejim yoki tayl yuklanmaganda avtomatik ishga tushadigan interaktiv HTML5 Canvas kontur xaritasi (14 viloyat, Orol/Aydarko‘l konturlari, proksimallik klasterlash, chiziq/poligon geometriyalar, masofa o‘lchash, tezkor pin qo‘yish, A* maxsus texnika marshrutlash, offline tayl hududini rejalashtirish).
-- **Saqlash va offline-first**: Brauzer `localStorage` (`fvv_gis_db_v1`) — 14 hudud, 16 kategoriya, xodim reyestrining offline nusxasi (chiqishda o‘chiriladi), foydalanuvchining o‘z murojaatlari va bildirishnomalari nusxasi (bular ham), yuborilmagan tahrir va murojaatlar navbati, versiya konflikti yechimi, qoralamalar, offline hududlar, tekshiruvlar, marshrutlar.
+- **Saqlash va offline-first**: Brauzer `localStorage` (`fvv_gis_db_v1`) — 14 hudud, 16 kategoriya, xodim reyestrining offline nusxasi (chiqishda o‘chiriladi), foydalanuvchining o‘z murojaatlari va bildirishnomalari nusxasi (bular ham), yuborilmagan tahrir va murojaat, tekshiruv va fayllar navbati, versiya konflikti yechimi, qoralamalar, offline hududlar, so‘nggi tekshiruvlar va marshrutlar nusxasi.
 - **Geolokatsiya**: Brauzer Geolocation API (GPS topilmasa soxta nuqta qo‘yilmaydi, foydalanuvchiga xabar beriladi).
 
 ## Kirish
@@ -41,9 +41,9 @@ npm test          # Birlik testlari
 
 FastAPI + PostgreSQL/PostGIS API: telefon/OTP va MFA bilan kirish, serverda tekshiriladigan rollar, tasdiqlash jarayoni, audit, sinxronlash va fayl karantini.
 
-> **Serverda:** kirish, rollar, profil, xodim arizalari, obyektlar reyestri (tahrirlash, ko‘rib chiqish, nashr etish) va uning sinxronlanishi, ommaviy xarita obyektlari, murojaatlar (favqulodda nuqtalar va rasmlar bilan), ularga javob va bildirishnomalar.
+> **Serverda:** kirish, rollar, profil, xodim arizalari, obyektlar reyestri (tahrirlash, ko‘rib chiqish, nashr etish) va uning sinxronlanishi, ommaviy xarita obyektlari, murojaatlar (favqulodda nuqtalar va rasmlar bilan), ularga javob va bildirishnomalar, tekshiruvlar, obyekt fayllari, marshrutlar.
 >
-> **Hali faqat brauzerda (`localStorage`):** tekshiruvlar, obyekt fayllari, marshrutlar va ularning bildirishnomalari; ularga server ruxsatlari ishlamaydi.
+> Marshrut OSRM xizmati (`OSRM_URL`) bilan haqiqiy yo‘llar bo‘yicha tuziladi va faqat `OSRM_SOURCE_DATE` ko‘rsatilganda tasdiqlanadi; so‘ragan xodim uni o‘zi tasdiqlay olmaydi.
 
 Murojaat yuborish uchun tizimga kirish kerak; tarmoqsiz yozilgani navbatda turadi. Murojaatlarni admin panelida ko‘rib chiqish mumkin; bildirishnomalar ilova ochiqligida har daqiqada yangilanadi. Rasm ClamAV tekshiruvidan (`CLAMAV_HOST`) o‘tmaguncha ochilmaydi.
 

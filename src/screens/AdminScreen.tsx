@@ -624,30 +624,32 @@ export const AdminScreen: React.FC<{
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                           <div className="space-y-1">
                             <div className="flex items-center gap-2">
-                              <span className="text-xs font-black text-[var(--primary)]">{rt.id}</span>
+                              <span className="text-xs font-black text-[var(--primary)]">{reportNumber(rt.id)}</span>
                               <StatusPill value={rt.status} locale={locale} />
                             </div>
                             <p className="font-display text-sm font-extrabold text-[var(--ink)]">
                               {rt.destinationName}
                             </p>
                             <p className="text-xs text-[var(--ink-muted)] tabular-nums">
-                              {(rt.distanceM / 1000).toFixed(2)} km · {rt.approvedBy ?? '—'}
+                              {(rt.distanceM / 1000).toFixed(2)} km · {rt.requestedByName}
                             </p>
                           </div>
 
                           <div className="flex items-center gap-2 shrink-0">
-                            {rt.status !== 'approved' && (
+                            {rt.status === 'pending' && rt.requestedBy !== state.account?.id && (
                               <button
                                 type="button"
+                                data-testid="admin_route_approve"
                                 onClick={() => approveRoute(rt.id)}
                                 className="px-3 py-2 rounded-xl bg-[#4CAF50] text-white text-xs font-bold cursor-pointer"
                               >
                                 {L10n.text(locale, 'approved')}
                               </button>
                             )}
-                            {rt.status === 'approved' && (
+                            {['pending', 'approved'].includes(rt.status) && (
                               <button
                                 type="button"
+                                data-testid="admin_route_withdraw"
                                 onClick={() => withdrawRoute(rt.id)}
                                 className="px-3 py-2 rounded-xl bg-[var(--error)] text-white text-xs font-bold cursor-pointer"
                               >

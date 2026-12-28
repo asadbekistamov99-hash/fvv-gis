@@ -101,7 +101,8 @@ export function canAccountEditObjects(acc: UserAccountEntity | null | undefined)
 
 /** Queued work waits for its author: another account on this device neither sees nor sends it. */
 export function isOwnOperation(op: SyncOperationEntity, account: UserAccountEntity | null): boolean {
-  if (!account || (op.entityType === 'infrastructure' && !isAccountEmployee(account))) return false;
+  const isReport = op.entityType === 'citizen_report' || op.entityType === 'emergency_incident';
+  if (!account || (!isReport && !isAccountEmployee(account))) return false;
   return (op.ownerId ?? account.id) === account.id;
 }
 
@@ -148,7 +149,9 @@ export interface InspectionEntity {
   operationalStatus: string;
   notes: string;
   nextInspectionDate: string | null;
-  createdAt: string;
+  inspectedAt: string;
+  /** Null for one the server has. */
+  syncStatus: 'queued_offline' | 'conflict' | null;
 }
 
 export interface CitizenReportEntity {
@@ -174,15 +177,17 @@ export interface ApprovedRouteEntity {
   destinationObjectId: string;
   destinationName: string;
   requestedBy: string;
+  requestedByName: string;
   geometryJson: string;
   stepsJson: string;
   distanceM: number;
   durationS: number;
   status: string;
+  /** Name of the supervisor who approved it. */
   approvedBy: string | null;
   expiresAtEpochMs: number | null;
+  /** Date of the road map the route was calculated on. */
   sourceDate: string;
-  version: number;
   createdAt: string;
 }
 

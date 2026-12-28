@@ -1,16 +1,13 @@
 import { ApiError } from '../core/apiClient';
-import { dataUrlToBlob } from '../core/attachmentFile';
 import { AuthSession } from '../core/authSession';
 import {
   CitizenReportEntity,
   NotificationEntity,
-  ObjectAttachmentEntity,
   SyncOperationEntity,
 } from '../types/gis';
+import { isRefusal } from './filesApi';
 
 const PAGE_SIZE = 500;
-/** Answers about the report itself; anything else can succeed later. */
-const REFUSED_STATUSES = new Set([403, 409, 410, 413, 422]);
 
 /** Body of a queued report. The server compares it on a repeat, so it must not change once queued. */
 export interface ReportPayload {
@@ -47,13 +44,6 @@ interface ServerNotification {
   is_public: boolean;
   read_at: string | null;
   created_at: string;
-}
-
-export interface ReportFile {
-  id: string;
-  filename: string;
-  /** Only a file that the virus scan found 'clean' can be opened. */
-  scan_status: string;
 }
 
 export function toReport(row: ServerReport): CitizenReportEntity {
@@ -110,30 +100,7 @@ export async function sendReport(
     });
     return { ok: true, report: toReport(row) };
   } catch (err) {
-    if (err instanceof ApiError && REFUSED_STATUSES.has(err.status)) return { ok: false, error: err };
-    throw err;
-  }
-}
-
-/** Returns false when the server will never take this file. A repeated upload is not stored twice. */
-export async function uploadReportFile(
-  session: AuthSession,
-  reportId: string,
-  file: ObjectAttachmentEntity
-): Promise<boolean> {
-  const form = new FormData();
-  form.append('report_id', reportId);
-  try {
-    form.append('file', dataUrlToBlob(file.uriString), file.filename);
-  } catch {
-    return false;
-  }
-  try {
-    await session.request('/attachments', { method: 'POST', body: form });
-    return true;
-  } catch (err) {
-    const refused = err instanceof ApiError && (REFUSED_STATUSES.has(err.status) || err.status === 404);
-    if (refused) return false;
+    if (isRefusal(err)) return { ok: false, error: err };
     throw err;
   }
 }
@@ -150,14 +117,6 @@ export async function updateReport(
       body: { status, resolution },
     })
   );
-}
-
-export async function loadReportFiles(session: AuthSession, reportId: string): Promise<ReportFile[]> {
-  return (await session.request<{ items: ReportFile[] }>(`/reports/${reportId}/attachments`)).items;
-}
-
-export function downloadFile(session: AuthSession, fileId: string): Promise<Blob> {
-  return session.request<Blob>(`/attachments/${fileId}/download`, { asBlob: true });
 }
 
 export async function loadNotifications(session: AuthSession): Promise<NotificationEntity[]> {

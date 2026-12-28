@@ -17,7 +17,7 @@ import {
   passportFieldText,
   passportFieldsFor,
 } from '../core/passportFields';
-import { readAttachmentFile } from '../core/attachmentFile';
+import { isUploadablePhoto, readAttachmentFile } from '../core/attachmentFile';
 import { requestBrowserGpsFix } from '../core/locationHelper';
 import { L10n } from '../core/localization';
 import { useApp } from '../context/AppContext';
@@ -249,7 +249,13 @@ export const ObjectFormScreen: React.FC<{
     if (!files || files.length === 0) return;
     Array.from(files).forEach((file) => {
       readAttachmentFile(file)
-        .then((uriString) => setAttachments((prev) => [...prev, { filename: file.name, uriString }]))
+        .then((uriString) => {
+          if (isUploadablePhoto(uriString) || uriString.startsWith('data:application/pdf;base64,')) {
+            setAttachments((prev) => [...prev, { filename: file.name, uriString }]);
+          } else {
+            showMessage(`${file.name}: ${L10n.text(locale, 'fileTypeRefusedMsg')}`);
+          }
+        })
         .catch(() => showMessage(`${file.name}: ${L10n.text(locale, 'fileReadFailedMsg')}`));
     });
     e.target.value = '';
@@ -638,6 +644,7 @@ export const ObjectFormScreen: React.FC<{
                 <input
                   type="file"
                   accept=".pdf,image/*"
+                  data-testid="form_file_input"
                   multiple
                   onChange={handleFileUpload}
                   className="hidden"
@@ -646,7 +653,7 @@ export const ObjectFormScreen: React.FC<{
             </div>
 
             <p className="text-[11px] text-[var(--ink-muted)]">
-              {L10n.text(locale, 'attachmentsLocalHint')}
+              {L10n.text(locale, 'attachmentsHint')}
             </p>
             {attachments.length === 0 ? (
               <p className="text-xs text-[var(--ink-muted)]">{L10n.text(locale, 'empty')}</p>

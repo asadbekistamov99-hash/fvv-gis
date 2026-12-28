@@ -12,12 +12,14 @@ import { parsePassport, passportFieldText, passportFieldsFor } from '../core/pas
 import { requestBrowserGpsFix } from '../core/locationHelper';
 import { L10n } from '../core/localization';
 import { useApp } from '../context/AppContext';
+import { useObjectRecords } from '../context/useObjectRecords';
 import {
   AppRoute,
   canAccountEditObjects,
   canAccountReviewOrPublish,
   isIncident,
 } from '../types/gis';
+import { FileList } from '../components/FileList';
 import { ReviewActions } from '../components/ReviewActions';
 import {
   ConfirmDialog,
@@ -39,8 +41,7 @@ export const PassportScreen: React.FC<{
     regions,
     categories,
     getObjectById,
-    getInspectionsForObject,
-    getAttachmentsForObject,
+    registrySession,
     submitObjectForReview,
     requestRoute,
     syncQueue,
@@ -52,8 +53,7 @@ export const PassportScreen: React.FC<{
   const [previewUri, setPreviewUri] = useState<string | null>(null);
 
   const obj = getObjectById(objectId);
-  const inspections = getInspectionsForObject(objectId);
-  const attachments = getAttachmentsForObject(objectId);
+  const { inspections, queuedFiles, files } = useObjectRecords(obj?.id ?? '');
 
   const passport = useMemo(() => parsePassport(obj?.passportJson ?? '{}'), [obj]);
 
@@ -82,10 +82,11 @@ export const PassportScreen: React.FC<{
       typeof value !== 'object'
   );
   // Workflow actions need the registry copy, so they wait until the queued edit is synchronized.
+  // Files wait too: readers do not see those added after publication.
   const isQueued = syncQueue.some(
     (op) =>
       op.objectId === obj.id &&
-      op.entityType === 'infrastructure' &&
+      (op.entityType === 'infrastructure' || op.entityType === 'object_file') &&
       (op.status === 'pending' || op.action === 'create')
   );
   const canSubmit =
@@ -101,21 +102,7 @@ export const PassportScreen: React.FC<{
       showMessage(L10n.text(locale, 'gpsUnavailableMsg'));
       return;
     }
-    requestRoute(obj.id, fix.point, (res) => {
-      if (res.ok) {
-        showMessage(
-          L10n.pick(
-            locale,
-            'Marshrut so‘rovi yaratildi',
-            'Запрос маршрута создан',
-            'Route request created'
-          )
-        );
-        onNavigate({ name: 'routes' });
-      } else {
-        showMessage(res.error);
-      }
-    });
+    if (await requestRoute(obj.id, fix.point)) onNavigate({ name: 'routes' });
   };
 
   return (
@@ -210,29 +197,24 @@ export const PassportScreen: React.FC<{
       </SectionCard>
 
       {/* Attachments */}
-      <SectionCard title={`${L10n.text(locale, 'attachments')} (${attachments.length})`}>
-        <p className="mb-2 text-[11px] text-[var(--ink-muted)]">
-          {L10n.text(locale, 'attachmentsLocalHint')}
-        </p>
-        {attachments.length === 0 ? (
-          <p className="text-xs text-[var(--ink-muted)]">{L10n.text(locale, 'empty')}</p>
-        ) : (
-          <div className="space-y-2">
-            {attachments.map((att) => (
+      <SectionCard title={`${L10n.text(locale, 'attachments')} (${queuedFiles.length + (files?.length ?? 0)})`}>
+        {queuedFiles.length > 0 && (
+          <div className="mb-2 space-y-2">
+            {queuedFiles.map((file) => (
               <div
-                key={att.id}
+                key={file.id}
                 className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--surface-elevated)]/55 border border-[var(--outline)]/40"
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <Paperclip className="w-4 h-4 text-[var(--primary)] shrink-0" />
                   <span className="text-xs font-semibold text-[var(--ink)] truncate">
-                    {att.filename}
+                    {file.filename} · {L10n.text(locale, 'fileWaiting')}
                   </span>
                 </div>
-                {att.uriString.startsWith('data:image') && (
+                {file.uriString.startsWith('data:image') && (
                   <button
                     type="button"
-                    onClick={() => setPreviewUri(att.uriString)}
+                    onClick={() => setPreviewUri(file.uriString)}
                     className="text-xs font-bold text-[var(--primary)] cursor-pointer shrink-0"
                   >
                     {L10n.pick(locale, 'Ko‘rish', 'Открыть', 'Preview')}
@@ -241,6 +223,11 @@ export const PassportScreen: React.FC<{
               </div>
             ))}
           </div>
+        )}
+        {files ? (
+          <FileList files={files} session={registrySession} />
+        ) : (
+          <p className="text-xs text-[var(--ink-muted)]">{L10n.text(locale, 'filesNeedNetwork')}</p>
         )}
       </SectionCard>
 
@@ -253,8 +240,11 @@ export const PassportScreen: React.FC<{
             {inspections.slice(0, 3).map((ins) => (
               <div key={ins.id} className="text-xs border-b last:border-b-0 border-[var(--outline)]/30 pb-2 last:pb-0">
                 <div className="flex justify-between font-bold text-[var(--ink)]">
-                  <span>{ins.inspectorName}</span>
-                  <span className="font-mono text-[var(--ink-muted)]">{ins.createdAt.slice(0, 10)}</span>
+                  <span>
+                    {ins.inspectorName}
+                    {ins.syncStatus && ` · ${L10n.text(locale, ins.syncStatus)}`}
+                  </span>
+                  <span className="font-mono text-[var(--ink-muted)]">{ins.inspectedAt.slice(0, 10)}</span>
                 </div>
                 <p className="text-[var(--ink-muted)] mt-0.5">{ins.notes}</p>
               </div>

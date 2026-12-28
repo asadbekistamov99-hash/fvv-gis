@@ -1,5 +1,4 @@
 import {
-  ApprovedRouteEntity,
   CategoryEntity,
   InfrastructureObjectEntity,
   NotificationEntity,
@@ -109,66 +108,6 @@ export const SeedData = {
     });
   },
 
-  createDemoRoutes(): ApprovedRouteEntity[] {
-    const nowMs = Date.now();
-    const routeGeom1 = GeoUtils.encodeGeoJson('LineString', [
-      { lat: 41.2995, lon: 69.2401 },
-      { lat: 41.3050, lon: 69.2480 },
-      { lat: 41.3105, lon: 69.2540 },
-      { lat: 41.3130, lon: 69.2540 },
-    ]);
-    const steps1 = JSON.stringify([
-      { name: 'Amir Temur shoh ko‘chasi', distance_m: 680, duration_s: 75, maneuver: { type: 'depart', modifier: 'straight', location: [69.2401, 41.2995] } },
-      { name: 'Navoiy ko‘chasi', distance_m: 740, duration_s: 85, maneuver: { type: 'turn', modifier: 'right', location: [69.2480, 41.3050] } },
-      { name: 'DEMO-UZ-0001 manzili', distance_m: 310, duration_s: 40, maneuver: { type: 'arrive', modifier: 'straight', location: [69.2540, 41.3130] } },
-    ]);
-
-    const routeGeom2 = GeoUtils.encodeGeoJson('LineString', [
-      { lat: 39.6542, lon: 66.9597 },
-      { lat: 39.6620, lon: 66.9700 },
-      { lat: 39.6740, lon: 66.9880 },
-    ]);
-    const steps2 = JSON.stringify([
-      { name: 'Registon ko‘chasi', distance_m: 1150, duration_s: 130, maneuver: { type: 'depart', modifier: 'straight', location: [66.9597, 39.6542] } },
-      { name: 'DEMO-UZ-0009 manzili', distance_m: 920, duration_s: 110, maneuver: { type: 'arrive', modifier: 'left', location: [66.9880, 39.6740] } },
-    ]);
-
-    return [
-      {
-        id: 'route-demo-1',
-        destinationObjectId: 'demo-obj-1',
-        destinationName: 'DEMO-UZ-0001 · Yong‘in gidranti 01',
-        requestedBy: 'acc-emp-1',
-        geometryJson: routeGeom1,
-        stepsJson: steps1,
-        distanceM: 1730.0,
-        durationS: 200.0,
-        status: 'approved',
-        approvedBy: 'Demo hudud rahbari',
-        expiresAtEpochMs: nowMs + 8 * 3600_000,
-        sourceDate: '2026-11-01',
-        version: 1,
-        createdAt: isoUtcDaysAgo(0),
-      },
-      {
-        id: 'route-demo-2',
-        destinationObjectId: 'demo-obj-9',
-        destinationName: 'DEMO-UZ-0009 · Gaz quvuri 09',
-        requestedBy: 'acc-emp-2',
-        geometryJson: routeGeom2,
-        stepsJson: steps2,
-        distanceM: 2070.0,
-        durationS: 240.0,
-        status: 'pending',
-        approvedBy: null,
-        expiresAtEpochMs: null,
-        sourceDate: '2026-11-01',
-        version: 1,
-        createdAt: isoUtcDaysAgo(0),
-      },
-    ];
-  },
-
   createDemoNotifications(): NotificationEntity[] {
     return [
       {
@@ -177,15 +116,6 @@ export const SeedData = {
         title: 'SINTETIK DEMO — Tizim tayyor',
         body: 'Dastur sinov rejimida ishlayapti; haqiqiy ma’lumot kiritmang.',
         kind: 'system',
-        readAt: null,
-        createdAt: isoUtcDaysAgo(0),
-      },
-      {
-        id: 'notif-demo-2',
-        userId: 'acc-emp-1',
-        title: 'Marshrut tasdiqlandi',
-        body: 'DEMO-UZ-0001 obyektiga xizmat marshruti hudud rahbari tomonidan tasdiqlandi.',
-        kind: 'route_approved',
         readAt: null,
         createdAt: isoUtcDaysAgo(0),
       },

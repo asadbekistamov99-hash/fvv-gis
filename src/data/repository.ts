@@ -14,11 +14,12 @@ import {
   isNotificationVisibleTo,
   isOwnOperation,
 } from '../types/gis';
-import { GeoUtils, representativePoint } from '../core/geoUtils';
+import { GeoUtils } from '../core/geoUtils';
 import { OfflineAreaRecord } from '../core/offlineMapManager';
 import { parsePassport } from '../core/passportFields';
 import { ObjectPayload, applyQueuedEdit } from './objectPayload';
 import { emergencyCategory, isEmergencyReport } from '../core/reports';
+import type { InspectionPayload } from './fieldworkApi';
 import type { ReportPayload } from './reportsApi';
 import { SeedData } from './seedData';
 
@@ -38,6 +39,15 @@ export interface ReportParams {
   photos: { name: string; dataUrl: string }[];
 }
 
+export interface InspectionParams {
+  objectId: string;
+  objectName: string;
+  condition: string;
+  operationalStatus: string;
+  notes: string;
+  nextInspectionDate: string | null;
+}
+
 export interface ObjectEditParams {
   existingId: string | null;
   /** The version the user saw when they started editing; null for a new object. */
@@ -55,6 +65,8 @@ export interface ObjectEditParams {
 }
 
 export interface StoreSnapshot {
+  /** Absent in snapshots from when inspections, object files and routes lived only in this browser. */
+  schemaVersion: number;
   preferences: AppPreferences;
   regions: RegionEntity[];
   categories: CategoryEntity[];
@@ -67,16 +79,19 @@ export interface StoreSnapshot {
   publicObjects: InfrastructureObjectEntity[];
   /** Server ids of objects created here, by the id they had before synchronizing. */
   syncedIds: Record<string, string>;
+  /** Offline copy, like `infrastructure`, of the latest inspections; unsent ones are in `syncQueue`. */
   inspections: InspectionEntity[];
   /** Offline copy of `personalOwnerId`'s reports on the server; unsent ones are in `syncQueue`. */
   reports: CitizenReportEntity[];
   /** Offline copy of the same account's notifications from the server. */
   inbox: NotificationEntity[];
   personalOwnerId: string | null;
+  /** Offline copy, like `infrastructure`, of the routes on the server. */
   routes: ApprovedRouteEntity[];
   syncQueue: SyncOperationEntity[];
   /** Notifications made on this device. */
   notifications: NotificationEntity[];
+  /** Files that are still to be uploaded. */
   attachments: ObjectAttachmentEntity[];
   drafts: Record<string, DraftRecord>;
   offlineAreas: OfflineAreaRecord[];
@@ -100,6 +115,7 @@ function makeUuid(): string {
 
 function createInitialStore(): StoreSnapshot {
   return {
+    schemaVersion: 1,
     preferences: {
       locale: 'uz',
       darkTheme: true,
@@ -118,7 +134,7 @@ function createInitialStore(): StoreSnapshot {
     reports: [],
     inbox: [],
     personalOwnerId: null,
-    routes: SeedData.createDemoRoutes(),
+    routes: [],
     syncQueue: [],
     notifications: SeedData.createDemoNotifications(),
     attachments: [],
@@ -145,6 +161,52 @@ function reportOperation(
     ownerId,
     createdAt,
   };
+}
+
+function inspectionOperation(
+  objectId: string,
+  objectName: string,
+  payload: InspectionPayload,
+  ownerId: string | null,
+  createdAt: string
+): SyncOperationEntity {
+  return {
+    operationId: makeUuid(),
+    entityType: 'inspection',
+    action: 'create',
+    objectId,
+    objectName,
+    expectedVersion: null,
+    payloadJson: JSON.stringify(payload),
+    status: 'pending',
+    ownerId,
+    createdAt,
+  };
+}
+
+function objectFileOperation(
+  file: ObjectAttachmentEntity,
+  objectId: string,
+  ownerId: string | null
+): SyncOperationEntity {
+  return {
+    operationId: makeUuid(),
+    entityType: 'object_file',
+    action: 'upload',
+    objectId,
+    objectName: file.filename,
+    expectedVersion: null,
+    payloadJson: JSON.stringify({ attachment_id: file.id }),
+    status: 'pending',
+    ownerId,
+    createdAt: file.createdAt,
+  };
+}
+
+/** The entry of `attachments` that an operation uploads. */
+export function queuedFileId(op: SyncOperationEntity): string | null {
+  if (op.entityType !== 'object_file') return null;
+  return (JSON.parse(op.payloadJson) as { attachment_id: string }).attachment_id;
 }
 
 /** Passport keys of the old local registry differ from the server's, so they are kept as a note. */
@@ -257,6 +319,54 @@ export function migrateLocalReports(old: StoreSnapshot): Partial<StoreSnapshot> 
   };
 }
 
+/**
+ * Inspections and object files used to stay in this browser; those of objects that the server has or
+ * will get are queued for it. Routes were straight lines drawn here, not real roads, so none is kept.
+ */
+export function migrateLocalFieldwork(old: StoreSnapshot): Partial<StoreSnapshot> {
+  const unborn = new Set(
+    old.syncQueue
+      .filter((op) => op.entityType === 'infrastructure' && op.action === 'create')
+      .map((op) => op.objectId)
+  );
+  const serverId = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i;
+  const targetId = (objectId: string | null): string | null => {
+    const id = objectId && (old.syncedIds[objectId] ?? objectId);
+    return id && (unborn.has(id) || serverId.test(id)) ? id : null;
+  };
+  const inspections = (old.inspections as (InspectionEntity & { createdAt: string })[]).flatMap((item) => {
+    const objectId = targetId(item.objectId);
+    if (!objectId) return [];
+    const authors = old.accounts.filter((a) => a.fullName === item.inspectorName);
+    const ownerId = authors.length === 1 ? authors[0].id : null;
+    const isDate = /^\d{4}-\d{2}-\d{2}$/.test(item.nextInspectionDate ?? '');
+    const payload: InspectionPayload = {
+      condition: item.condition,
+      operational_status: item.operationalStatus,
+      // Whoever sends it is recorded as the inspector, so another name must not be lost.
+      notes: ownerId ? item.notes : `${item.notes} (${item.inspectorName})`,
+      next_inspection_date: isDate ? item.nextInspectionDate : null,
+      inspected_at: item.createdAt,
+    };
+    return [inspectionOperation(objectId, item.notes.slice(0, 80), payload, ownerId, item.createdAt)];
+  });
+  const files = old.attachments.flatMap((att) => {
+    const objectId = targetId(att.objectId);
+    return objectId ? [{ ...att, objectId }] : [];
+  });
+  return {
+    inspections: [],
+    routes: [],
+    syncQueue: [
+      ...inspections,
+      ...files.map((file) => objectFileOperation(file, file.objectId, null)),
+      ...old.syncQueue,
+    ],
+    attachments: [...files, ...old.attachments.filter((att) => att.reportId !== null)],
+    notifications: old.notifications.filter((n) => !n.kind.startsWith('route_')),
+  };
+}
+
 export function loadStore(): StoreSnapshot {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -264,15 +374,18 @@ export function loadStore(): StoreSnapshot {
       const parsed = JSON.parse(raw) as Partial<StoreSnapshot>;
       if (parsed && Array.isArray(parsed.regions) && parsed.regions.length > 0 && Array.isArray(parsed.infrastructure)) {
         const defaults = createInitialStore();
-        const store: StoreSnapshot = {
+        let store: StoreSnapshot = {
           ...defaults,
           ...parsed,
           ...(parsed.publicObjects ? {} : migrateLocalRegistry(parsed)),
           preferences: { ...defaults.preferences, ...(parsed.preferences ?? {}) },
         };
-        if (parsed.inbox) return store;
-        delete (store as { incidents?: unknown }).incidents;
-        return { ...store, ...migrateLocalReports(store) };
+        if (!parsed.inbox) {
+          delete (store as { incidents?: unknown }).incidents;
+          store = { ...store, ...migrateLocalReports(store) };
+        }
+        if (!parsed.schemaVersion) store = { ...store, ...migrateLocalFieldwork(store) };
+        return store;
       }
     }
   } catch {
@@ -311,18 +424,27 @@ export function findObjectWithQueuedEdits(
   return op ? applyQueuedEdit(stored, op) : stored;
 }
 
-/** The oldest edit to send next. Edits of one object go in order, so a skipped one holds the rest back. */
+/**
+ * The oldest registry edit, inspection or object file to send next. Edits of one object go in order,
+ * so a skipped one holds the rest back; its other records wait until the server has the object.
+ */
 export function nextQueuedEdit(
   queue: SyncOperationEntity[],
   account: UserAccountEntity,
   skippedIds: ReadonlySet<string>
 ): SyncOperationEntity | null {
   const heldObjects = new Set<string | null>();
+  const unborn = new Set(
+    queue
+      .filter((op) => op.entityType === 'infrastructure' && op.action === 'create')
+      .map((op) => op.objectId)
+  );
   for (const op of [...queue].reverse()) {
-    if (op.entityType !== 'infrastructure' || op.status !== 'pending') continue;
-    if (!isOwnOperation(op, account)) continue;
-    if (!skippedIds.has(op.operationId) && !heldObjects.has(op.objectId)) return op;
-    heldObjects.add(op.objectId);
+    if (isReportOperation(op) || op.status !== 'pending' || !isOwnOperation(op, account)) continue;
+    const isEdit = op.entityType === 'infrastructure';
+    const isHeld = (isEdit ? heldObjects : unborn).has(op.objectId);
+    if (!skippedIds.has(op.operationId) && !isHeld) return op;
+    if (isEdit) heldObjects.add(op.objectId);
   }
   return null;
 }
@@ -346,6 +468,32 @@ export function nextQueuedReport(
         !skippedIds.has(op.operationId)
     ) ?? null
   );
+}
+
+/** Inspections the server does not have yet. */
+export function queuedInspections(
+  queue: SyncOperationEntity[],
+  objectId: string,
+  account: UserAccountEntity
+): InspectionEntity[] {
+  return queue
+    .filter(
+      (op) => op.entityType === 'inspection' && op.objectId === objectId && isOwnOperation(op, account)
+    )
+    .map((op) => {
+      const payload = JSON.parse(op.payloadJson) as InspectionPayload;
+      return {
+        id: op.operationId,
+        objectId,
+        inspectorName: account.fullName,
+        condition: payload.condition,
+        operationalStatus: payload.operational_status,
+        notes: payload.notes,
+        nextInspectionDate: payload.next_inspection_date,
+        inspectedAt: payload.inspected_at,
+        syncStatus: op.status === 'conflict' ? 'conflict' : 'queued_offline',
+      };
+    });
 }
 
 /** Reports the server does not have yet, as their author sees them in the list. */
@@ -388,7 +536,6 @@ export const Repository = {
     return {
       ...store,
       accounts: store.accounts.map((a) => (a === local ? account : a)),
-      routes: store.routes.map((r) => ({ ...r, requestedBy: adoptId(r.requestedBy) })),
       notifications: store.notifications.map((n) => ({ ...n, userId: adoptId(n.userId) })),
       syncQueue: store.syncQueue.map((op) => ({ ...op, ownerId: adoptId(op.ownerId ?? null) })),
     };
@@ -459,7 +606,11 @@ export const Repository = {
     return {
       next: {
         ...store,
-        syncQueue: [operation, ...store.syncQueue.filter((op) => op !== superseded)],
+        syncQueue: [
+          ...attachments.map((file) => objectFileOperation(file, objectId, account.id)),
+          operation,
+          ...store.syncQueue.filter((op) => op !== superseded),
+        ],
         attachments: [...attachments, ...store.attachments],
         drafts,
       },
@@ -487,16 +638,14 @@ export const Repository = {
       ...store,
       syncQueue: store.syncQueue
         .filter((op) => op.operationId !== operation.operationId)
-        .map((op) =>
-          isObjectEdit(op, localId)
-            ? { ...op, action: 'update', objectId: saved.id, expectedVersion: saved.version }
-            : op
-        ),
+        .map((op) => {
+          if (isObjectEdit(op, localId)) {
+            return { ...op, action: 'update', objectId: saved.id, expectedVersion: saved.version };
+          }
+          return op.objectId === localId ? { ...op, objectId: saved.id } : op;
+        }),
       attachments: store.attachments.map((att) =>
         att.objectId === localId ? { ...att, objectId: saved.id } : att
-      ),
-      inspections: store.inspections.map((ins) =>
-        ins.objectId === localId ? { ...ins, objectId: saved.id } : ins
       ),
       syncedIds:
         localId === saved.id ? store.syncedIds : { ...store.syncedIds, [localId]: saved.id },
@@ -511,7 +660,10 @@ export const Repository = {
     serverVersion: number | null
   ): StoreSnapshot {
     const newer = store.syncQueue.filter(
-      (op) => isObjectEdit(op, operation.objectId ?? '') && op.operationId !== operation.operationId
+      (op) =>
+        operation.entityType === 'infrastructure' &&
+        isObjectEdit(op, operation.objectId ?? '') &&
+        op.operationId !== operation.operationId
     );
     if (operation.action === 'create' && newer.length > 0) {
       // A later save holds the complete object, so it takes over as the creation.
@@ -532,29 +684,27 @@ export const Repository = {
     };
   },
 
-  addInspection(
+  /** Queues an inspection. The server records it under the account that sends it. */
+  queueInspection(
     store: StoreSnapshot,
-    params: {
-      objectId: string;
-      inspectorName: string;
-      condition: string;
-      operationalStatus: string;
-      notes: string;
-      nextInspectionDate: string | null;
-    }
-  ): StoreSnapshot {
+    params: InspectionParams,
+    account: UserAccountEntity
+  ): { next: StoreSnapshot; operation: SyncOperationEntity } {
     const nowIso = currentIsoUtc();
-    const inspection: InspectionEntity = {
-      id: makeUuid(),
-      objectId: params.objectId,
-      inspectorName: params.inspectorName,
-      condition: params.condition,
-      operationalStatus: params.operationalStatus,
-      notes: params.notes.trim(),
-      nextInspectionDate: params.nextInspectionDate?.trim() || null,
-      createdAt: nowIso,
-    };
-    return { ...store, inspections: [inspection, ...store.inspections] };
+    const operation = inspectionOperation(
+      params.objectId,
+      params.objectName,
+      {
+        condition: params.condition,
+        operational_status: params.operationalStatus,
+        notes: params.notes.trim(),
+        next_inspection_date: params.nextInspectionDate,
+        inspected_at: nowIso,
+      },
+      account.id,
+      nowIso
+    );
+    return { next: { ...store, syncQueue: [operation, ...store.syncQueue] }, operation };
   },
 
   /**
@@ -649,131 +799,30 @@ export const Repository = {
     };
   },
 
-  requestRoute(
-    store: StoreSnapshot,
-    obj: InfrastructureObjectEntity,
-    origin: GeoPoint,
-    requestedById: string
-  ): { ok: true; next: StoreSnapshot; route: ApprovedRouteEntity } | { ok: false; error: string } {
-    if (obj.lifecycle !== 'published') {
-      return { ok: false, error: 'Faqat tasdiqlangan operativ obyektga marshrut tuziladi.' };
-    }
-    const parsed = GeoUtils.parseGeoJson(obj.geometryJson);
-    const dest = parsed ? representativePoint(parsed) : { lat: 41.299, lon: 69.240 };
-    const mid1: GeoPoint = {
-      lat: (origin.lat * 2 + dest.lat) / 3.0,
-      lon: (origin.lon * 2 + dest.lon) / 3.0,
-    };
-    const mid2: GeoPoint = {
-      lat: (origin.lat + dest.lat * 2) / 3.0,
-      lon: (origin.lon + dest.lon * 2) / 3.0,
-    };
-    const distance =
-      GeoUtils.distanceMeters(origin, mid1) +
-      GeoUtils.distanceMeters(mid1, mid2) +
-      GeoUtils.distanceMeters(mid2, dest);
-    const duration = Math.max(60.0, distance / 11.5);
-    const geomJson = GeoUtils.encodeGeoJson('LineString', [origin, mid1, mid2, dest]);
-    const stepsJson = JSON.stringify([
-      {
-        name: 'Boshlang‘ich yo‘nalish',
-        distance_m: Math.floor(distance * 0.35),
-        duration_s: Math.floor(duration * 0.35),
-        maneuver: { type: 'depart', modifier: 'straight', location: [origin.lon, origin.lat] },
-      },
-      {
-        name: 'Markaziy yo‘lak',
-        distance_m: Math.floor(distance * 0.4),
-        duration_s: Math.floor(duration * 0.4),
-        maneuver: { type: 'turn', modifier: 'right', location: [mid1.lon, mid1.lat] },
-      },
-      {
-        name: `${obj.code} manzili`,
-        distance_m: Math.floor(distance * 0.25),
-        duration_s: Math.floor(duration * 0.25),
-        maneuver: { type: 'arrive', modifier: 'straight', location: [dest.lon, dest.lat] },
-      },
-    ]);
-
-    const route: ApprovedRouteEntity = {
-      id: `route-${makeUuid().slice(0, 8)}`,
-      destinationObjectId: obj.id,
-      destinationName: `${obj.code} · ${obj.name}`,
-      requestedBy: requestedById,
-      geometryJson: geomJson,
-      stepsJson,
-      distanceM: distance,
-      durationS: duration,
-      status: 'pending',
-      approvedBy: null,
-      expiresAtEpochMs: null,
-      sourceDate: '2026-11-01',
-      version: 1,
-      createdAt: currentIsoUtc(),
-    };
-
-    return {
-      ok: true,
-      next: { ...store, routes: [route, ...store.routes] },
-      route,
-    };
-  },
-
-  approveRoute(store: StoreSnapshot, routeId: string, approverName: string): StoreSnapshot {
-    const route = store.routes.find((r) => r.id === routeId);
-    if (!route) return store;
-    const now = Date.now();
-    const updated: ApprovedRouteEntity = {
-      ...route,
-      status: 'approved',
-      approvedBy: approverName,
-      expiresAtEpochMs: now + 8 * 3600_000,
-      version: route.version + 1,
-    };
-    const notif: NotificationEntity = {
-      id: makeUuid(),
-      userId: null,
-      title: 'Marshrut tasdiqlandi',
-      body: `${route.destinationName} uchun marshrut tasdiqlandi.`,
-      kind: 'route_approved',
-      readAt: null,
-      createdAt: currentIsoUtc(),
-    };
-    return {
-      ...store,
-      routes: store.routes.map((r) => (r.id === routeId ? updated : r)),
-      notifications: [notif, ...store.notifications],
-    };
-  },
-
-  withdrawRoute(store: StoreSnapshot, routeId: string): StoreSnapshot {
-    return {
-      ...store,
-      routes: store.routes.map((r) =>
-        r.id === routeId
-          ? {
-              ...r,
-              status: 'withdrawn',
-              expiresAtEpochMs: Date.now(),
-              version: r.version + 1,
-            }
-          : r
-      ),
-    };
-  },
-
-  /** Drops a refused operation, together with the files of a record that was never created. */
+  /**
+   * Drops an operation together with its file or, when it would have created a record, with
+   * everything queued for that record.
+   */
   discardEdit(store: StoreSnapshot, operationId: string): StoreSnapshot {
     const discarded = store.syncQueue.find((op) => op.operationId === operationId);
+    if (!discarded) return store;
+    if (discarded.entityType === 'inspection' || discarded.entityType === 'object_file') {
+      const fileId = queuedFileId(discarded);
+      return {
+        ...store,
+        syncQueue: store.syncQueue.filter((op) => op !== discarded),
+        attachments: store.attachments.filter((att) => att.id !== fileId),
+      };
+    }
+    const isUnborn = discarded.action === 'create';
     return {
       ...store,
-      syncQueue: store.syncQueue.filter((op) => op !== discarded),
-      attachments:
-        discarded?.action === 'create'
-          ? store.attachments.filter(
-              (att) => (att.objectId ?? att.reportId) !== discarded.objectId
-            )
-          : store.attachments,
+      syncQueue: store.syncQueue.filter(
+        (op) => op !== discarded && !(isUnborn && op.objectId === discarded.objectId)
+      ),
+      attachments: store.attachments.filter(
+        (att) => !isUnborn || (att.objectId ?? att.reportId) !== discarded.objectId
+      ),
     };
   },
 

@@ -6,10 +6,12 @@ import {
   StoreSnapshot,
   findObjectWithQueuedEdits,
   loadStore,
+  migrateLocalFieldwork,
   migrateLocalRegistry,
   migrateLocalReports,
   nextQueuedEdit,
   nextQueuedReport,
+  queuedInspections,
   queuedReports,
   saveStore,
 } from './repository';
@@ -51,7 +53,8 @@ function edit(
   name: string,
   id: string | null = null,
   objects: InfrastructureObjectEntity[] = [serverObject],
-  regionId = 'UZ-TK'
+  regionId = 'UZ-TK',
+  attachments: { filename: string; uriString: string }[] = []
 ): { next: StoreSnapshot; operation: SyncOperationEntity } {
   const result = Repository.queueObjectEdit(
     store,
@@ -68,7 +71,7 @@ function edit(
       operationalStatus: 'working',
       passportJson: '{}',
       accuracyM: null,
-      attachments: [{ filename: 'a.jpg', uriString: 'data:' }],
+      attachments,
     },
     accountByPhone(store, '+998900000011')
   );
@@ -205,7 +208,10 @@ test('notifications reach only their audience', () => {
   assert.deepEqual([personal, staff, system].map((n) => isNotificationVisibleTo(n, employee)), [true, true, true]);
   assert.equal(isNotificationVisibleTo(system, null), false);
 
-  const marked = Repository.markAllNotificationsRead(store, citizen).notifications;
+  const marked = Repository.markAllNotificationsRead(
+    { ...store, notifications: [personal] },
+    citizen
+  ).notifications;
   assert.equal(marked.find((n) => n.userId === employee.id)?.readAt, null);
 });
 
@@ -223,7 +229,6 @@ test('an object created offline can be reopened and corrected before it is sent 
   const settled = Repository.settleEdit(second.next, second.operation, saved);
   assert.equal(settled.syncQueue.length, 0);
   assert.equal(settled.syncedIds[id], 'server-2');
-  assert.ok(settled.attachments.every((att) => att.objectId === 'server-2'));
   // A form still open under the local id edits the object the server created.
   assert.equal(edit(settled, 'third', id, [saved]).operation.objectId, 'server-2');
 });
@@ -314,4 +319,91 @@ test('passport values the form did not change are sent back exactly', () => {
     flow_lps: 13,
     material: null,
   });
+});
+
+const inspectionOf = (objectId: string) => ({
+  objectId,
+  objectName: 'T-1',
+  condition: 'good',
+  operationalStatus: 'working',
+  notes: ' fine ',
+  nextInspectionDate: null,
+});
+
+test('files and inspections of a new object wait until the server has it', () => {
+  const author = accountByPhone(seed(), '+998900000011');
+  const photo = [{ filename: 'a.jpg', uriString: 'data:' }];
+  const created = edit(seed(), 'new', null, [], 'UZ-TK', photo);
+  const localId = created.operation.objectId ?? '';
+  const { next } = Repository.queueInspection(created.next, inspectionOf(localId), author);
+  assert.deepEqual(next.syncQueue.map((op) => op.entityType), ['inspection', 'object_file', 'infrastructure']);
+  // A second save replaces the first and is newer than its file, which must still not go first.
+  const resaved = edit(next, 'newer', localId).next;
+  assert.equal(nextQueuedEdit(resaved.syncQueue, author, NONE)?.entityType, 'infrastructure');
+  const refused = Repository.refuseEdit(next, created.operation, 'no', null);
+  assert.equal(nextQueuedEdit(refused.syncQueue, author, NONE), null);
+
+  const settled = Repository.settleEdit(next, created.operation, { ...serverObject, id: 'server-9' });
+  assert.deepEqual(settled.syncQueue.map((op) => [op.action, op.objectId]), [
+    ['create', 'server-9'],
+    ['upload', 'server-9'],
+  ]);
+  assert.deepEqual(settled.attachments.map((att) => att.objectId), ['server-9']);
+  const file = nextQueuedEdit(settled.syncQueue, author, NONE);
+  assert.equal(file?.entityType, 'object_file');
+  const uploaded = Repository.discardEdit(settled, file?.operationId ?? '');
+  assert.deepEqual([uploaded.syncQueue.length, uploaded.attachments.length], [1, 0]);
+
+  const discarded = Repository.discardEdit(refused, created.operation.operationId);
+  assert.deepEqual([discarded.syncQueue.length, discarded.attachments.length], [0, 0]);
+});
+
+test('a refused inspection leaves the object and its other edits alone', () => {
+  const author = accountByPhone(seed(), '+998900000011');
+  const photo = [{ filename: 'a.jpg', uriString: 'data:' }];
+  const edited = edit(seed(), 'edited', serverObject.id, [serverObject], 'UZ-TK', photo).next;
+  const { next, operation } = Repository.queueInspection(edited, inspectionOf(serverObject.id), author);
+  const refused = Repository.refuseEdit(next, operation, 'no', null);
+  assert.deepEqual(queuedInspections(refused.syncQueue, serverObject.id, author).map((i) => [i.notes, i.syncStatus]), [
+    ['fine', 'conflict'],
+  ]);
+  const discarded = Repository.discardEdit(refused, operation.operationId);
+  assert.deepEqual([discarded.syncQueue.length, discarded.attachments.length], [2, 1]);
+  const citizen = accountByPhone(seed(), '+998900000001');
+  assert.deepEqual(queuedInspections(next.syncQueue, serverObject.id, citizen), []);
+});
+
+test('old local inspections and files are queued; those of demo objects and drawn routes are dropped', () => {
+  const store = seed();
+  const objectId = '3f2b8a52-8d0c-4a35-9c55-0d6b1a5f0001';
+  const old = {
+    objectId,
+    condition: 'good',
+    operationalStatus: 'working',
+    notes: 'old',
+    nextInspectionDate: 'soon',
+    createdAt: '2026-12-01T00:00:00Z',
+  };
+  const file = { reportId: null, filename: 'a.jpg', mimeType: '', uriString: '', scanStatus: '', createdAt: '' };
+  const migrated = migrateLocalFieldwork({
+    ...store,
+    inspections: [
+      { ...old, id: 'i1', inspectorName: 'Demo xodim A' },
+      { ...old, id: 'i2', inspectorName: 'Someone' },
+      { ...old, id: 'i3', inspectorName: 'Demo xodim A', objectId: 'demo-obj-1' },
+    ] as never,
+    attachments: [
+      { ...file, id: 'f1', objectId },
+      { ...file, id: 'f2', objectId: 'demo-obj-1' },
+      { ...file, id: 'f3', objectId: null, reportId: 'r' },
+    ],
+    routes: [{ id: 'route-1' }] as never,
+  });
+  const inspections = (migrated.syncQueue ?? []).filter((op) => op.entityType === 'inspection');
+  const payloads = inspections.map((op) => JSON.parse(op.payloadJson) as Record<string, unknown>);
+  assert.deepEqual(inspections.map((op) => op.ownerId), ['acc-emp-1', null]);
+  assert.deepEqual(payloads.map((p) => p.notes), ['old', 'old (Someone)']);
+  assert.deepEqual([payloads[0].inspected_at, payloads[0].next_inspection_date], [old.createdAt, null]);
+  assert.deepEqual(migrated.attachments?.map((a) => a.id), ['f1', 'f3']);
+  assert.deepEqual([migrated.routes, migrated.inspections], [[], []]);
 });

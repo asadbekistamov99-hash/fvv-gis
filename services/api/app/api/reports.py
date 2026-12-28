@@ -1,18 +1,17 @@
 from __future__ import annotations
 
 from typing import Any
-import hashlib
-import json
 from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 
 from app.api.infrastructure import Actor, Db, live_gate
 from app.core.policy import require_permission, scope_query
-from app.models import CitizenReport, Notification, Region, SyncOperation, User
+from app.models import CitizenReport, Notification, Region, User
 from app.services.geometry import validate_geometry
+from app.services.idempotency import payload_digest, previous_result, remember_result
 from app.services.registry import as_json, audit, now
 
 router = APIRouter(tags=["Citizen reports"])
@@ -66,16 +65,11 @@ def create_report(body: ReportCreate, db: Db, user: Actor, idempotency_key: UUID
         raise HTTPException(422, "Haqiqiy murojaat uchun hudud majburiy")
     if body.region_id and db.get(Region, body.region_id) is None:
         raise HTTPException(422, "Hudud topilmadi")
-    digest = hashlib.sha256(("report:" + json.dumps(body.model_dump(mode="json"), sort_keys=True, allow_nan=False)).encode()).hexdigest()
+    digest = payload_digest("report", body.model_dump(mode="json"))
     if idempotency_key:
-        lock_key = int.from_bytes(hashlib.sha256(f"{user.id}:{idempotency_key}".encode()).digest()[:8], "big", signed=True)
-        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
-        previous = db.scalar(select(SyncOperation).where(SyncOperation.user_id == user.id,
-            SyncOperation.operation_id == str(idempotency_key)))
-        if previous:
-            if previous.payload_hash != digest:
-                raise HTTPException(409, {"code": "IDEMPOTENCY_MISMATCH", "message": "Identifikator boshqa mazmun bilan qayta ishlatilgan"})
-            report_id = previous.result.get("report_id")
+        previous = previous_result(db, user.id, idempotency_key, digest)
+        if previous is not None:
+            report_id = previous.get("report_id")
             row = db.get(CitizenReport, report_id) if report_id else None
             if row is None or row.user_id != user.id:
                 raise HTTPException(410, "Avvalgi murojaat saqlash siyosati asosida o‘chirilgan")
@@ -87,8 +81,7 @@ def create_report(body: ReportCreate, db: Db, user: Actor, idempotency_key: UUID
     db.flush()
     if idempotency_key:
         # Retain only an opaque ID; expired personal report contents must not survive in idempotency results.
-        db.add(SyncOperation(user_id=user.id, operation_id=str(idempotency_key), payload_hash=digest,
-                             result={"report_id": row.id}, status="success"))
+        remember_result(db, user.id, idempotency_key, digest, {"report_id": row.id})
     audit(db, user, "report.create", row.id)
     db.commit()
     return report_dict(row)

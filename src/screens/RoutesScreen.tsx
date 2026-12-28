@@ -11,6 +11,8 @@ import {
 import { GeoUtils, allGeometryPoints } from '../core/geoUtils';
 import { requestBrowserGpsFix } from '../core/locationHelper';
 import { L10n } from '../core/localization';
+import { reportNumber } from '../core/reports';
+import { RouteStep, routeStepText } from '../core/routeSteps';
 import { useApp } from '../context/AppContext';
 import { AppRoute, GeoPoint, MapViewport, canAccountApproveRoutes } from '../types/gis';
 import {
@@ -20,12 +22,6 @@ import {
   StatusPill,
 } from '../components/CommonComponents';
 import { UzbekistanGisCanvas } from '../components/UzbekistanGisCanvas';
-
-interface RouteStepParsed {
-  name: string;
-  distance_m: number;
-  duration_s: number;
-}
 
 export const RoutesScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
   onNavigate,
@@ -54,11 +50,11 @@ export const RoutesScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> =
     return parsed ? allGeometryPoints(parsed) : [];
   }, [selectedRoute]);
 
-  const steps = useMemo<RouteStepParsed[]>(() => {
+  const steps = useMemo<RouteStep[]>(() => {
     if (!selectedRoute) return [];
     try {
       const arr = JSON.parse(selectedRoute.stepsJson);
-      return Array.isArray(arr) ? (arr as RouteStepParsed[]) : [];
+      return Array.isArray(arr) ? (arr as RouteStep[]) : [];
     } catch {
       return [];
     }
@@ -83,6 +79,7 @@ export const RoutesScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> =
   }
 
   const isSupervisor = canAccountApproveRoutes(state.account);
+  const isOwnRequest = selectedRoute?.requestedBy === state.account?.id;
   const canNavigateSelected =
     Boolean(selectedRoute) &&
     state.isLeaseValid &&
@@ -157,7 +154,7 @@ export const RoutesScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> =
                 >
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-extrabold text-[var(--primary)]">{rt.id}</span>
+                      <span className="text-xs font-extrabold text-[var(--primary)]">{reportNumber(rt.id)}</span>
                       <StatusPill value={rt.status} locale={locale} />
                     </div>
                     <p className="font-display text-sm font-extrabold text-[var(--ink)]">
@@ -212,13 +209,16 @@ export const RoutesScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> =
                     value={`${Math.max(1, Math.round(selectedRoute.durationS / 60))} ${L10n.text(locale, 'etaMinutes')}`}
                     mono
                   />
-                  <DataRowView label="Approved by" value={selectedRoute.approvedBy} />
+                  <DataRowView label={L10n.pick(locale, 'So‘ragan', 'Запросил(а)', 'Requested by')} value={selectedRoute.requestedByName} />
+                  <DataRowView label={L10n.pick(locale, 'Tasdiqlagan', 'Утвердил(а)', 'Approved by')} value={selectedRoute.approvedBy ?? '—'} />
+                  <DataRowView label={L10n.pick(locale, 'Yo‘l xaritasi sanasi', 'Дата дорожной карты', 'Road map date')} value={L10n.text(locale, selectedRoute.sourceDate)} />
                 </div>
 
                 <div className="flex flex-wrap gap-2.5 mt-4">
-                  {isSupervisor && selectedRoute.status === 'pending' && (
+                  {isSupervisor && !isOwnRequest && selectedRoute.status === 'pending' && (
                     <button
                       type="button"
+                      data-testid="route_approve_button"
                       onClick={() => approveRoute(selectedRoute.id)}
                       className="px-4 py-2.5 rounded-xl bg-[#4CAF50] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                     >
@@ -227,9 +227,10 @@ export const RoutesScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> =
                     </button>
                   )}
 
-                  {isSupervisor && selectedRoute.status === 'approved' && (
+                  {isSupervisor && ['pending', 'approved'].includes(selectedRoute.status) && (
                     <button
                       type="button"
+                      data-testid="route_withdraw_button"
                       onClick={() => {
                         withdrawRoute(selectedRoute.id);
                         setNavActive(false);
@@ -277,10 +278,10 @@ export const RoutesScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> =
                         >
                           <div>
                             <p className="text-xs font-bold text-[var(--ink)]">
-                              {idx + 1}. {st.name}
+                              {idx + 1}. {routeStepText(locale, st)}
                             </p>
                             <p className="text-[11px] font-mono text-[var(--ink-muted)]">
-                              {st.distance_m} m · {Math.max(1, Math.round(st.duration_s / 60))}{' '}
+                              {Math.round(st.distance_m)} m · {Math.max(1, Math.round(st.duration_s / 60))}{' '}
                               {L10n.text(locale, 'etaMinutes')}
                             </p>
                           </div>

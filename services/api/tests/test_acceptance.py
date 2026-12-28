@@ -397,6 +397,62 @@ def test_report_answer_reaches_its_author_and_a_repeat_creates_no_duplicate(clie
     assert [row["target_id"] for row in notices if row["kind"] == "report_update"] == [record["id"]]
 
 
+def test_repeated_inspection_is_recorded_once_with_its_inspector(client, db):
+    organization = _organization(db)
+    inspector, author = _actor(db, organization=organization)
+    _, colleague = _actor(db, organization=organization)
+    record = _create(client, db, organization, author)
+    body = {"object_id": record["id"], "condition": "good", "operational_status": "working",
+            "notes": "SYNTHETIC QA queued inspection", "inspected_at": "2026-12-01T08:00:00Z"}
+    headers = {**author, "Idempotency-Key": str(uuid4())}
+    first, repeated = (client.post("/api/v1/inspections", json=body, headers=headers).json() for _ in range(2))
+    assert first["id"] == repeated["id"]
+    assert first["inspector_name"] == inspector.full_name
+    changed = client.post("/api/v1/inspections", json={**body, "notes": "Other"}, headers=headers)
+    assert changed.status_code == 409, changed.text
+    for path in ("/inspections", f"/infrastructure/{record['id']}/inspections"):
+        items = client.get(f"/api/v1{path}", headers=author).json()["items"]
+        assert [row["id"] for row in items if row["object_id"] == record["id"]] == [first["id"]]
+    hidden = client.get("/api/v1/inspections", headers=colleague).json()["items"]
+    assert record["id"] not in {row["object_id"] for row in hidden}
+
+
+def test_route_decisions_reach_the_requester(client, db, monkeypatch):
+    import httpx
+    from app.api import routes
+
+    answer = {"code": "Ok", "routes": [{"distance": 1200.5, "duration": 180.2,
+              "geometry": {"type": "LineString", "coordinates": [[69.24, 41.29], [69.2, 41.3]]},
+              "legs": [{"steps": [{"name": "SYNTHETIC QA street", "distance": 1200.5, "duration": 180.2,
+                                   "maneuver": {"type": "depart"}}]}]}]}
+    real_client = httpx.Client
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=answer))
+    monkeypatch.setattr(routes.httpx, "Client", lambda **kwargs: real_client(transport=transport))
+    monkeypatch.setattr(routes.settings, "osrm_source_date", "2026-12-01")
+    organization = _organization(db)
+    employee, requester = _actor(db, organization=organization)
+    supervisor, approver = _actor(db, role="regional_supervisor", organization=organization)
+    _, stranger = _actor(db, organization=organization)
+    record = _create(client, db, organization, requester)
+    body = {"destination_object_id": record["id"], "origin": {"type": "Point", "coordinates": [69.24, 41.29]}}
+    assert client.post("/api/v1/routes", json=body, headers=requester).status_code == 409
+    record = _publish(client, record, requester, approver)
+    route = client.post("/api/v1/routes", json=body, headers=requester).json()
+    assert route["destination_name"] == f"{record['code']} · {record['name']}"
+    assert route["requested_by_name"] == employee.full_name
+    assert client.get("/api/v1/routes", headers=stranger).json()["items"] == []
+    path = f"/api/v1/routes/{route['id']}"
+    assert client.post(f"{path}/approve", headers=requester).status_code == 403
+    approved = client.post(f"{path}/approve", headers=approver).json()
+    assert (approved["status"], approved["approved_by_name"]) == ("approved", supervisor.full_name)
+    assert client.post(f"{path}/withdraw", headers=approver).json()["status"] == "withdrawn"
+    assert client.post(f"{path}/withdraw", headers=approver).status_code == 409
+    assert client.post(f"{path}/approve", headers=approver).status_code == 409
+    notices = client.get("/api/v1/notifications", headers=requester).json()["items"]
+    titles = {row["title"] for row in notices if row["target_id"] == route["id"]}
+    assert titles == {"Marshrut tasdiqlandi", "Marshrut bekor qilindi"}
+
+
 def test_citizens_can_only_track_their_own_reports(client, db):
     _, author = _actor(db, role="citizen")
     _, stranger = _actor(db, role="citizen")

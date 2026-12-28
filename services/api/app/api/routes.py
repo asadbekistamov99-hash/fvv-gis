@@ -12,9 +12,9 @@ from shapely.geometry import shape
 from app.api.infrastructure import Actor, Db
 from app.core.config import settings
 from app.core.policy import can_access, require_permission
-from app.models import ApprovedRoute
+from app.models import ApprovedRoute, Notification
 from app.services.geometry import validate_geometry
-from app.services.registry import as_json, audit, authorized_object, now, visible_data
+from app.services.registry import as_json, audit, authorized_object, now, user_names, visible_data
 
 router = APIRouter(tags=["Approved navigation"])
 
@@ -25,9 +25,30 @@ class RouteRequest(BaseModel):
     origin: dict[str, Any]
 
 
-def route_dict(row):
-    return {key: as_json(getattr(row, key)) for key in ("id", "requested_by", "destination_object_id", "geometry", "steps",
+def route_dict(db, user, row, obj):
+    data = {key: as_json(getattr(row, key)) for key in ("id", "requested_by", "destination_object_id", "geometry", "steps",
         "distance_m", "duration_s", "status", "approved_by", "expires_at", "source_date", "version", "created_at")}
+    if row.status == "approved" and row.expires_at and row.expires_at <= now():
+        data["status"] = "expired"
+    names = user_names(db, [row.requested_by, row.approved_by])
+    destination = visible_data(db, user, obj)
+    return {**data, "destination_name": f"{destination['code']} · {destination['name']}",
+            "requested_by_name": names.get(row.requested_by, ""), "approved_by_name": names.get(row.approved_by)}
+
+
+def notify_requester(db, user, row, title: str, body: str):
+    if row.requested_by == user.id:
+        return None
+    note = Notification(user_id=row.requested_by, title=title, body=body, kind="route_update", target_id=row.id, is_public=False)
+    db.add(note)
+    db.flush()
+    return note.id
+
+
+def deliver(note_id: str | None):
+    if note_id:
+        from app.worker import enqueue_notification
+        enqueue_notification(note_id)
 
 
 @router.post("/routes", status_code=201)
@@ -60,7 +81,7 @@ def request_route(body: RouteRequest, db: Db, user: Actor):
     db.flush()
     audit(db, user, "route.request", row.id)
     db.commit()
-    return route_dict(row)
+    return route_dict(db, user, row, obj)
 
 
 @router.get("/routes")
@@ -74,10 +95,7 @@ def list_routes(db: Db, user: Actor):
         except HTTPException:
             continue
         if row.requested_by == user.id or can_access(db, user, obj, permission="routes.approve"):
-            data = route_dict(row)
-            if row.expires_at and row.expires_at <= now():
-                data["status"] = "expired"
-            items.append(data)
+            items.append(route_dict(db, user, row, obj))
     return {"items": items, "total": len(items)}
 
 
@@ -89,19 +107,16 @@ def get_route(route_id: str, db: Db, user: Actor):
     obj = authorized_object(db, user, row.destination_object_id)
     if row.requested_by != user.id and not can_access(db, user, obj, permission="routes.approve"):
         raise HTTPException(404, "Marshrut topilmadi")
-    data = route_dict(row)
-    if row.expires_at and row.expires_at <= now():
-        data["status"] = "expired"
-    return data
+    return route_dict(db, user, row, obj)
 
 
 @router.post("/routes/{route_id}/approve")
 def approve_route(route_id: str, db: Db, user: Actor):
     require_permission(user, "routes.approve", db)
-    row = db.get(ApprovedRoute, route_id)
+    row = db.get(ApprovedRoute, route_id, with_for_update=True)
     if row is None:
         raise HTTPException(404, "Marshrut topilmadi")
-    authorized_object(db, user, row.destination_object_id, permission="routes.approve")
+    obj = authorized_object(db, user, row.destination_object_id, permission="routes.approve")
     if row.requested_by == user.id:
         raise HTTPException(403, "Marshrutni boshqa vakolatli rahbar tasdiqlashi kerak")
     if row.status != "pending":
@@ -111,20 +126,26 @@ def approve_route(route_id: str, db: Db, user: Actor):
     row.status, row.approved_by = "approved", user.id
     row.expires_at = now() + timedelta(hours=settings.offline_lease_hours)
     row.version += 1
+    note_id = notify_requester(db, user, row, "Marshrut tasdiqlandi", "Siz so‘ragan marshrutdan endi foydalanish mumkin.")
     audit(db, user, "route.approve", row.id)
     db.commit()
-    return route_dict(row)
+    deliver(note_id)
+    return route_dict(db, user, row, obj)
 
 
 @router.post("/routes/{route_id}/withdraw")
 def withdraw_route(route_id: str, db: Db, user: Actor):
     require_permission(user, "routes.approve", db)
-    row = db.get(ApprovedRoute, route_id)
+    row = db.get(ApprovedRoute, route_id, with_for_update=True)
     if row is None:
         raise HTTPException(404, "Marshrut topilmadi")
-    authorized_object(db, user, row.destination_object_id, permission="routes.approve")
+    obj = authorized_object(db, user, row.destination_object_id, permission="routes.approve")
+    if row.status == "withdrawn":
+        raise HTTPException(409, "Marshrut allaqachon bekor qilingan")
     row.status, row.expires_at = "withdrawn", now()
     row.version += 1
+    note_id = notify_requester(db, user, row, "Marshrut bekor qilindi", "Siz so‘ragan marshrutdan foydalanmang.")
     audit(db, user, "route.withdraw", row.id)
     db.commit()
-    return route_dict(row)
+    deliver(note_id)
+    return route_dict(db, user, row, obj)

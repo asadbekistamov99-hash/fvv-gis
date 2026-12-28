@@ -744,7 +744,7 @@ const STRINGS: Record<string, Record<AppLocale, string>> = {
     en: 'Some photos were not accepted. Use JPEG or PNG.',
   },
   reportFiles: { uz: 'Fayllar', ru: 'Файлы', en: 'Files' },
-  reportNoFiles: { uz: 'Fayl biriktirilmagan', ru: 'Файлов нет', en: 'No files attached' },
+  noFiles: { uz: 'Fayl biriktirilmagan', ru: 'Файлов нет', en: 'No files attached' },
   fileScanning: { uz: 'xavfsizlik tekshiruvida', ru: 'проверяется', en: 'awaiting safety check' },
   fileRejected: { uz: 'xavfli deb topildi', ru: 'признан опасным', en: 'found unsafe' },
   reportWritten: { uz: 'Yozilgan', ru: 'Написано', en: 'Written' },
@@ -805,10 +805,60 @@ const STRINGS: Record<string, Record<AppLocale, string>> = {
     ru: 'Для линии нужно не менее 2 точек, для области — не менее 3.',
     en: 'A line needs at least 2 points and an area at least 3.',
   },
-  attachmentsLocalHint: {
-    uz: 'Fayllar hozircha faqat shu qurilmada saqlanadi.',
-    ru: 'Файлы пока хранятся только на этом устройстве.',
-    en: 'Files are kept on this device only for now.',
+  attachmentsHint: {
+    uz: 'Fayllar obyekt saqlangach serverga yuklanadi va xavfsizlik tekshiruvidan so‘ng ochiladi. JPEG, PNG yoki PDF.',
+    ru: 'Файлы загружаются на сервер после сохранения объекта и открываются после проверки безопасности. JPEG, PNG или PDF.',
+    en: 'Files are uploaded once the object is saved and open after a safety check. JPEG, PNG or PDF.',
+  },
+  fileTypeRefusedMsg: {
+    uz: 'bu turdagi fayl qabul qilinmaydi. JPEG, PNG yoki PDF tanlang.',
+    ru: 'такой файл не принимается. Выберите JPEG, PNG или PDF.',
+    en: 'this type of file is not accepted. Choose JPEG, PNG or PDF.',
+  },
+  fileWaiting: {
+    uz: 'yuklanishi kutilmoqda',
+    ru: 'ожидает загрузки',
+    en: 'waiting to upload',
+  },
+  filesNeedNetwork: {
+    uz: 'Serverdagi fayllar ro‘yxati tarmoqda ochiladi.',
+    ru: 'Список файлов на сервере доступен при подключении к сети.',
+    en: 'Files on the server are listed when you are connected.',
+  },
+  inspectionSavedMsg: {
+    uz: 'Tekshiruv serverga saqlandi.',
+    ru: 'Проверка сохранена на сервере.',
+    en: 'Inspection saved on the server.',
+  },
+  routeNeedsNetworkMsg: {
+    uz: 'Marshrut so‘rash va tasdiqlash faqat tarmoqda bajariladi.',
+    ru: 'Запрос и утверждение маршрута доступны только при подключении к сети.',
+    en: 'Requesting and approving routes needs a network connection.',
+  },
+  routeRequestedMsg: {
+    uz: 'Marshrut so‘rovi rahbarga yuborildi.',
+    ru: 'Запрос маршрута отправлен руководителю.',
+    en: 'The route request was sent for approval.',
+  },
+  routeApprovedMsg: {
+    uz: 'Marshrut tasdiqlandi.',
+    ru: 'Маршрут утверждён.',
+    en: 'Route approved.',
+  },
+  routeWithdrawnMsg: {
+    uz: 'Marshrut bekor qilindi.',
+    ru: 'Маршрут отозван.',
+    en: 'Route withdrawn.',
+  },
+  pending: {
+    uz: 'Kutilmoqda',
+    ru: 'В ожидании',
+    en: 'Pending',
+  },
+  expired: {
+    uz: 'Muddati tugagan',
+    ru: 'Срок истёк',
+    en: 'Expired',
   },
   codeFormatMsg: {
     uz: '6 xonali tasdiqlash kodini kiriting.',

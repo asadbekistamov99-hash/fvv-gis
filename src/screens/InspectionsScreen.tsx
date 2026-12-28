@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { ClipboardCheck, Lock, Plus } from 'lucide-react';
 import { L10n } from '../core/localization';
 import { useApp } from '../context/AppContext';
+import { useObjectRecords } from '../context/useObjectRecords';
 import { AppRoute } from '../types/gis';
 import {
   EmptyPanel,
@@ -13,7 +14,7 @@ import {
 export const InspectionsScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
   onNavigate,
 }) => {
-  const { state, allObjects, getInspectionsForObject, addInspection } = useApp();
+  const { state, allObjects, addInspection } = useApp();
   const locale = state.locale;
 
   const [chosenObjectId, setSelectedObjectId] = useState('');
@@ -26,11 +27,9 @@ export const InspectionsScreen: React.FC<{ onNavigate: (route: AppRoute) => void
   const [operationalStatus, setOperationalStatus] = useState('working');
   const [notes, setNotes] = useState('');
   const [nextDate, setNextDate] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  const inspections = useMemo(
-    () => (selectedObjectId ? getInspectionsForObject(selectedObjectId) : []),
-    [selectedObjectId, getInspectionsForObject]
-  );
+  const { inspections } = useObjectRecords(selectedObjectId);
 
   if (!state.isEmployee) {
     return (
@@ -50,16 +49,21 @@ export const InspectionsScreen: React.FC<{ onNavigate: (route: AppRoute) => void
     );
   }
 
-  const handleAddSubmit = (e: React.FormEvent) => {
+  const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedObjectId || notes.trim().length === 0) return;
-    addInspection(
-      selectedObjectId,
+    const object = allObjects.find((o) => o.id === selectedObjectId);
+    if (!object || saving || notes.trim().length === 0) return;
+    setSaving(true);
+    const isAccepted = await addInspection({
+      objectId: object.id,
+      objectName: `${object.code} · ${object.name}`,
       condition,
       operationalStatus,
-      notes.trim(),
-      nextDate.trim() || null
-    );
+      notes,
+      nextInspectionDate: nextDate || null,
+    });
+    setSaving(false);
+    if (!isAccepted) return;
     setNotes('');
     setNextDate('');
     setModalOpen(false);
@@ -89,6 +93,7 @@ export const InspectionsScreen: React.FC<{ onNavigate: (route: AppRoute) => void
         </label>
         <select
           value={selectedObjectId}
+          data-testid="inspections_object_select"
           onChange={(e) => setSelectedObjectId(e.target.value)}
           className="w-full h-11 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3 text-sm text-[var(--ink)]"
         >
@@ -112,16 +117,17 @@ export const InspectionsScreen: React.FC<{ onNavigate: (route: AppRoute) => void
                     {ins.inspectorName}
                   </span>
                   <span className="text-xs font-mono text-[var(--ink-muted)]">
-                    {ins.createdAt.slice(0, 10)}
+                    {ins.inspectedAt.slice(0, 10)}
                   </span>
                 </div>
                 <p className="text-sm text-[var(--ink)]">{ins.notes}</p>
                 <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {ins.syncStatus && <StatusPill value={ins.syncStatus} locale={locale} />}
                   <StatusPill value={ins.condition} locale={locale} />
                   <StatusPill value={ins.operationalStatus} locale={locale} />
                   {ins.nextInspectionDate && (
                     <span className="text-xs font-mono text-[var(--ink-muted)]">
-                      Next: {ins.nextInspectionDate}
+                      {L10n.pick(locale, 'Keyingisi', 'Следующая', 'Next')}: {ins.nextInspectionDate}
                     </span>
                   )}
                 </div>
@@ -176,6 +182,7 @@ export const InspectionsScreen: React.FC<{ onNavigate: (route: AppRoute) => void
             <textarea
               rows={3}
               required
+              data-testid="inspection_notes_input"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               className="w-full rounded-xl border border-[var(--outline)] bg-[var(--bg)] p-3 text-sm text-[var(--ink)]"
@@ -184,12 +191,12 @@ export const InspectionsScreen: React.FC<{ onNavigate: (route: AppRoute) => void
 
           <div>
             <label className="block text-xs font-semibold text-[var(--ink-muted)] mb-1">
-              {L10n.pick(locale, 'Keyingi tekshiruv (YYYY-MM-DD)', 'Следующая проверка', 'Next inspection (YYYY-MM-DD)')}
+              {L10n.pick(locale, 'Keyingi tekshiruv', 'Следующая проверка', 'Next inspection')}
             </label>
             <input
-              type="text"
-              placeholder="2027-01-15"
+              type="date"
               value={nextDate}
+              data-testid="inspection_next_date_input"
               onChange={(e) => setNextDate(e.target.value)}
               className="w-full h-11 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3 text-sm font-mono text-[var(--ink)]"
             />
@@ -197,7 +204,9 @@ export const InspectionsScreen: React.FC<{ onNavigate: (route: AppRoute) => void
 
           <button
             type="submit"
-            className="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-sm font-bold cursor-pointer"
+            disabled={saving}
+            data-testid="inspection_submit_button"
+            className="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-sm font-bold cursor-pointer disabled:opacity-50"
           >
             {L10n.text(locale, 'save')}
           </button>

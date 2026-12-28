@@ -53,15 +53,17 @@ export const NotificationsScreen: React.FC<{ onNavigate: (route: AppRoute) => vo
         <div className="space-y-3">
           {notifications.map((n) => {
             const unread = !n.readAt;
+            const isRoute = n.kind === 'route_update';
             const isReport = n.kind === 'report_update' && Boolean(n.targetId);
             const handleClick = () => {
               if (unread) markNotificationRead(n.id);
               if (isReport) onNavigate({ name: 'myReports' });
+              if (isRoute) onNavigate({ name: 'routes' });
             };
             return (
               <SectionCard
                 key={n.id}
-                onClick={unread || isReport ? handleClick : undefined}
+                onClick={unread || isReport || isRoute ? handleClick : undefined}
                 className={unread ? 'border-[var(--primary)]/60 bg-[var(--primary-container)]/25' : ''}
               >
                 <div className="space-y-1.5">

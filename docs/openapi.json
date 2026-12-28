@@ -1976,43 +1976,45 @@
       }
     },
     "/api/v1/inspections": {
-      "get": {
-        "tags": [
-          "Inspections"
-        ],
-        "summary": "All Inspections",
-        "operationId": "all_inspections_api_v1_inspections_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      },
       "post": {
         "tags": [
           "Inspections"
         ],
         "summary": "Add Inspection",
         "operationId": "add_inspection_api_v1_inspections_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/InspectionCreate"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "201": {
@@ -2033,12 +2035,29 @@
               }
             }
           }
-        },
+        }
+      },
+      "get": {
+        "tags": [
+          "Inspections"
+        ],
+        "summary": "All Inspections",
+        "operationId": "all_inspections_api_v1_inspections_get",
         "security": [
           {
             "HTTPBearer": []
           }
-        ]
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/infrastructure/{object_id}/inspections": {

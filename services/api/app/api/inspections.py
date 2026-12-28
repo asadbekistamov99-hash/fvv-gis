@@ -1,14 +1,16 @@
 from datetime import UTC, date, datetime
 from typing import Any
+from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from app.api.infrastructure import Actor, Db
 from app.core.policy import require_permission
 from app.models import HydrantMeasurement, Inspection, MaintenanceRecord
-from app.services.registry import STATES, as_json, audit, authorized_object, visible_data
+from app.services.idempotency import payload_digest, previous_result, remember_result
+from app.services.registry import STATES, as_json, audit, authorized_object, user_names, visible_object_ids
 
 router = APIRouter(tags=["Inspections"])
 
@@ -24,14 +26,26 @@ class InspectionCreate(BaseModel):
     measurements: dict[str, Any] = Field(default_factory=dict)
 
 
-def inspection_dict(row):
-    return {key: as_json(getattr(row, key)) for key in ("id", "object_id", "inspector_id", "inspected_at", "condition",
-            "operational_status", "notes", "next_inspection_date", "measurements", "created_at")}
+def inspection_dicts(db, rows):
+    names = user_names(db, [row.inspector_id for row in rows])
+    fields = ("id", "object_id", "inspector_id", "inspected_at", "condition", "operational_status", "notes",
+              "next_inspection_date", "measurements", "created_at")
+    return [{**{key: as_json(getattr(row, key)) for key in fields}, "inspector_name": names.get(row.inspector_id, "")}
+            for row in rows]
 
 
 @router.post("/inspections", status_code=201)
-def add_inspection(body: InspectionCreate, db: Db, user: Actor):
+def add_inspection(body: InspectionCreate, db: Db, user: Actor, idempotency_key: UUID | None = Header(default=None)):
     require_permission(user, "inspections.create", db)
+    digest = payload_digest("inspection", body.model_dump(mode="json"))
+    if idempotency_key:
+        previous = previous_result(db, user.id, idempotency_key, digest)
+        if previous is not None:
+            row = db.get(Inspection, previous.get("inspection_id") or "")
+            if row is None:
+                raise HTTPException(410, "Avvalgi tekshiruv o‘chirilgan")
+            authorized_object(db, user, row.object_id)
+            return inspection_dicts(db, [row])[0]
     obj = authorized_object(db, user, body.object_id, permission="inspections.create")
     if body.operational_status not in STATES:
         raise HTTPException(422, "Obyekt holati noto‘g‘ri")
@@ -51,33 +65,26 @@ def add_inspection(body: InspectionCreate, db: Db, user: Actor):
         db.add(HydrantMeasurement(object_id=obj.id, pressure_kpa=measurements.get("measured_pressure_kpa"),
                                  flow_lps=measurements.get("flow_lps"), measured_at=measured_at,
                                  method=measurements.get("measurement_method") or "inspection", measured_by=user.id))
+    if idempotency_key:
+        remember_result(db, user.id, idempotency_key, digest, {"inspection_id": row.id})
     audit(db, user, "inspection.create", row.id)
     db.commit()
-    return inspection_dict(row)
+    return inspection_dicts(db, [row])[0]
 
 
 @router.get("/infrastructure/{object_id}/inspections")
 def inspections(object_id: str, db: Db, user: Actor):
     authorized_object(db, user, object_id)
     rows = db.scalars(select(Inspection).where(Inspection.object_id == object_id).order_by(Inspection.inspected_at.desc())).all()
-    return {"items": [inspection_dict(row) for row in rows], "total": len(rows)}
+    return {"items": inspection_dicts(db, rows), "total": len(rows)}
 
 
 @router.get("/inspections")
 def all_inspections(db: Db, user: Actor):
-    from app.core.policy import scope_query
-    from app.models import InfrastructureObject
     require_permission(user, "infrastructure.read", db)
-    ids = scope_query(db, user, select(InfrastructureObject.id))
+    ids = visible_object_ids(db, user)
     rows = db.scalars(select(Inspection).where(Inspection.object_id.in_(ids)).order_by(Inspection.inspected_at.desc()).limit(200)).all()
-    items = []
-    for row in rows:
-        try:
-            authorized_object(db, user, row.object_id)
-        except HTTPException:
-            continue
-        items.append(inspection_dict(row))
-    return {"items": items, "total": len(items)}
+    return {"items": inspection_dicts(db, rows), "total": len(rows)}
 
 
 class MaintenanceCreate(BaseModel):

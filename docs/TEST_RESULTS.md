@@ -11,6 +11,12 @@ The FastAPI/PostGIS backend was restored from Git history. The Flutter app and t
 - Not exercised: Eskiz SMS, Firebase, S3, ClamAV, Martin, OSRM, backup/restore, production TLS.
 - Web sign-in, roles, profile and employee applications use this API; checked in a browser against a development server.
 
+## Inspections, object files and routes on the backend — 2026-12-28 UTC
+
+- API suite: **74 passed**. Web app: type check and lint clean, **30 tests passed**, production build succeeded.
+- Browser checks against a development server: an object and its file created offline were uploaded in order, once, although the first answer was lost; an inspection written offline was recorded once; a refused one stayed in the form; a supervisor approved and withdrew an employee's route, and the employee was notified, navigated offline and saw the withdrawal; old local inspections and files were sent; copies left the device on sign-out. The report and registry checks below were repeated.
+- Routes were calculated by the public OSRM server routing.openstreetmap.de. The Compose `osrm` service and ClamAV were not exercised.
+
 ## Citizen reports and notifications on the backend — 2026-12-28 UTC
 
 - Migration **0003** adds the staff answer and the time of writing to reports; `alembic check` found no pending changes. API suite: **72 passed**. Web app: type check and lint clean, **27 tests passed**, production build succeeded.
@@ -21,7 +27,7 @@ The FastAPI/PostGIS backend was restored from Git history. The Flutter app and t
 
 - API suite: **71 passed** (PostgreSQL 16). Web app: type check and lint clean, **23 tests passed**, production build succeeded.
 - Browser checks against a development server: create, edit, return with a reason, correct and publish; an author cannot approve their own object; offline create and edit sent once; an answer lost in transit did not create a duplicate; version conflict kept or discarded; a duplicate code corrected in the form; review from the admin panel; offline copy after a reload, hidden once the operational grant expires and removed on sign-out; old local objects sent to the server.
-- Inspections, object attachments and routes are still local to the browser. No deployed server or Android build was checked.
+- No deployed server or Android build was checked.
 
 Only executed checks are recorded as successful. Source files, deployment configuration, and expected artifact paths do not prove a running integration or a successful Android build.
 

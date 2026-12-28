@@ -6,15 +6,15 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 from geoalchemy2.shape import from_shape
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 from shapely.geometry import shape
 
-from app.core.policy import can_access, require_permission
+from app.core.policy import can_access, require_permission, scope_query
 from app.core.config import settings
 from app.models import (
     AuditLog, InfrastructureCategory, InfrastructureObject, ObjectGeometry,
-    ObjectRevision, PublicObject, Region,
+    ObjectRevision, PublicObject, Region, User,
 )
 from app.services.geometry import validate_geometry
 from app.services.passports import validate_passport
@@ -85,6 +85,19 @@ def draft_owner_clause(user_id: str):
                    ObjectRevision.state == "draft").order_by(ObjectRevision.version.desc()).limit(1).correlate(InfrastructureObject).scalar_subquery()
     from sqlalchemy import func
     return func.coalesce(last_author, InfrastructureObject.created_by) == user_id
+
+
+def visible_object_ids(db: Session, user):
+    """Ids of the objects for which `authorized_object` would succeed."""
+    review_ids = scope_query(db, user, select(InfrastructureObject.id), permission="infrastructure.review")
+    return scope_query(db, user, select(InfrastructureObject.id)).where(
+        InfrastructureObject.deleted_at.is_(None),
+        or_(draft_owner_clause(user.id), InfrastructureObject.published_revision_id.is_not(None),
+            InfrastructureObject.id.in_(review_ids)))
+
+
+def user_names(db: Session, user_ids) -> dict[str, str]:
+    return dict(db.execute(select(User.id, User.full_name).where(User.id.in_({i for i in user_ids if i}))).all())
 
 
 def check_version(obj, expected: int | None):

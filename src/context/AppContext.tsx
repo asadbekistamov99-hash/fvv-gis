@@ -41,9 +41,17 @@ import {
   markNotificationRead as sendNotificationRead,
   sendReport,
   updateReport,
-  uploadReportFile,
 } from '../data/reportsApi';
+import { uploadFile } from '../data/filesApi';
 import {
+  decideRoute,
+  loadInspections,
+  loadRoutes,
+  requestRoute as sendRouteRequest,
+  sendInspection,
+} from '../data/fieldworkApi';
+import {
+  InspectionParams,
   ObjectEditParams,
   ReportParams,
   Repository,
@@ -53,6 +61,7 @@ import {
   loadStore,
   nextQueuedEdit,
   nextQueuedReport,
+  queuedFileId,
   queuedReports,
   saveStore,
 } from '../data/repository';
@@ -61,6 +70,8 @@ import {
 const POLL_INTERVAL_MS = 60_000;
 const NO_OBJECTS: InfrastructureObjectEntity[] = [];
 const NO_REPORTS: CitizenReportEntity[] = [];
+const NO_ROUTES: ApprovedRouteEntity[] = [];
+const NO_INSPECTIONS: InspectionEntity[] = [];
 
 export type SaveObjectResult =
   | { status: 'saved' | 'queued' | 'conflict'; objectId: string }
@@ -128,6 +139,12 @@ interface AppContextValue {
   /** What the admin panel may triage. */
   managedReports: CitizenReportEntity[];
   approvedRoutes: ApprovedRouteEntity[];
+  /** The session that `allObjects` and their records belong to. */
+  registrySession: AuthSession;
+  /** Offline copy of the latest inspections. */
+  savedInspections: InspectionEntity[];
+  /** Files waiting to be uploaded, of every account on this device. */
+  queuedFiles: ObjectAttachmentEntity[];
   syncQueue: SyncOperationEntity[];
   notifications: NotificationEntity[];
   savedOfflineAreas: OfflineAreaRecord[];
@@ -155,24 +172,16 @@ interface AppContextValue {
   submitObjectForReview: (objectId: string) => void;
   approveObject: (objectId: string) => void;
   returnObject: (objectId: string, reason: string) => void;
-  addInspection: (
-    objectId: string,
-    condition: string,
-    operationalStatus: string,
-    notes: string,
-    nextDate: string | null
-  ) => void;
+  /** False when the inspection was not accepted; the reason has then been shown. */
+  addInspection: (params: InspectionParams) => Promise<boolean>;
 
   /** Null when the report was not accepted; the reason has then been shown. */
   submitReport: (
     params: ReportParams
   ) => Promise<{ status: 'sent' | 'queued'; reportId: string } | null>;
 
-  requestRoute: (
-    objectId: string,
-    origin: GeoPoint,
-    onDone: (res: { ok: true; route: ApprovedRouteEntity } | { ok: false; error: string }) => void
-  ) => void;
+  /** False when no route could be made; the reason has then been shown. */
+  requestRoute: (objectId: string, origin: GeoPoint) => Promise<boolean>;
   approveRoute: (routeId: string) => void;
   withdrawRoute: (routeId: string) => void;
 
@@ -183,8 +192,6 @@ interface AppContextValue {
   markAllNotificationsRead: () => void;
 
   getObjectById: (id: string) => InfrastructureObjectEntity | null;
-  getInspectionsForObject: (objectId: string) => InspectionEntity[];
-  getAttachmentsForObject: (objectId: string) => ObjectAttachmentEntity[];
 
   startOfflineAreaDownload: (params: {
     name: string;
@@ -245,6 +252,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // The admin's registry can be wider than the user's, so like the admin session it is never stored.
   const [adminObjects, setAdminObjects] = useState(NO_OBJECTS);
   const adminObjectsRef = useRef(adminObjects);
+  const [adminRoutes, setAdminRoutes] = useState(NO_ROUTES);
   const [managedReports, setManagedReports] = useState(NO_REPORTS);
 
   const currentObjects = useCallback(
@@ -277,6 +285,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...currentObjects(session).filter((o) => o.id !== object.id),
       ]),
     [currentObjects, replaceObjects]
+  );
+
+  const replaceRoutes = useCallback(
+    (
+      session: AuthSession,
+      ownerId: string,
+      update: (prev: ApprovedRouteEntity[]) => ApprovedRouteEntity[]
+    ) => {
+      if (session.getAccount()?.id !== ownerId) return;
+      if (session === adminSession) {
+        setAdminRoutes(update);
+      } else {
+        // Like the inspections, the routes share the registry copy's owner.
+        updateStore((prev) =>
+          prev.registryOwnerId === ownerId ? { ...prev, routes: update(prev.routes) } : prev
+        );
+      }
+    },
+    [updateStore]
   );
 
   const exclusively = useSerialQueue();
@@ -334,7 +361,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateStore((prev) =>
       prev.registryOwnerId === null || prev.registryOwnerId === registryOwnerId
         ? prev
-        : { ...prev, infrastructure: [], registryOwnerId: null }
+        : { ...prev, infrastructure: [], inspections: [], routes: [], registryOwnerId: null }
     );
   }, [registryOwnerId, updateStore]);
 
@@ -352,6 +379,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (adminUnlocked) return;
     adminObjectsRef.current = NO_OBJECTS;
     setAdminObjects(NO_OBJECTS);
+    setAdminRoutes(NO_ROUTES);
     setManagedReports(NO_REPORTS);
   }, [adminUnlocked]);
 
@@ -433,6 +461,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ? store.infrastructure
       : NO_OBJECTS;
   const allObjects = isLeaseValid ? registryObjects : NO_OBJECTS;
+  const isOwnCopy = isLeaseValid && !adminUnlocked && store.registryOwnerId === registryOwnerId;
+  const savedInspections = isOwnCopy ? store.inspections : NO_INSPECTIONS;
+
+  const knownRoutes = adminUnlocked ? adminRoutes : isOwnCopy ? store.routes : NO_ROUTES;
+  const approvedRoutes = useMemo(
+    () =>
+      knownRoutes.map((r) =>
+        r.status === 'approved' && (r.expiresAtEpochMs ?? 0) <= nowMs ? { ...r, status: 'expired' } : r
+      ),
+    [knownRoutes, nowMs]
+  );
 
   const personalReports =
     userAccount && store.personalOwnerId === userAccount.id ? store.reports : NO_REPORTS;
@@ -502,22 +541,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!session || !accountId) return Promise.resolve();
     if (refreshingRef.current?.accountId === accountId) return refreshingRef.current.done;
     const done = exclusively(async () => {
-      const [grant, objects] = await Promise.all([
+      const [grant, objects, routes, inspections] = await Promise.all([
         session === userSession
           ? session.request<{ server_time: string; expires_at: string }>('/sync/grant', {
               method: 'POST',
             })
           : null,
         loadRegistry(session),
+        loadRoutes(session),
+        session === userSession ? loadInspections(session) : NO_INSPECTIONS,
       ]);
       if (session.getAccount()?.id !== accountId) return;
       replaceObjects(session, accountId, objects);
+      replaceRoutes(session, accountId, () => routes);
       if (!grant) return;
       const now = Date.now();
       // Only the grant's length is taken from the server: this device's clock may differ.
       const leaseExpiresAtMs = now + Date.parse(grant.expires_at) - Date.parse(grant.server_time);
       updateStore((prev) => ({
         ...prev,
+        inspections,
         preferences: { ...prev.preferences, leaseExpiresAtMs, lastSyncAtMs: now },
       }));
       setNowMs(now);
@@ -526,9 +569,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
     refreshingRef.current = { accountId, done };
     return done;
-  }, [exclusively, replaceObjects, updateStore]);
+  }, [exclusively, replaceObjects, replaceRoutes, updateStore]);
 
-  /** Sends this account's queued edits, oldest first, until none is left or the server is unreachable. */
+  const refreshRoutes = useCallback(
+    (): Promise<void> =>
+      exclusively(async () => {
+        const session = employeeSession();
+        const accountId = session?.getAccount()?.id;
+        if (!session || !accountId) return;
+        const routes = await loadRoutes(session);
+        replaceRoutes(session, accountId, () => routes);
+      }),
+    [exclusively, replaceRoutes]
+  );
+
+  /** Sends an inspection or an object's file. Returns why the server refused it, or null. */
+  const pushObjectRecord = useCallback(
+    async (session: AuthSession, op: SyncOperationEntity): Promise<ApiError | null> => {
+      if (op.entityType === 'inspection') {
+        const answer = await sendInspection(session, op);
+        if (!answer.ok) return answer.error;
+        const ownerId = session === userSession ? session.getAccount()?.id : null;
+        updateStore((prev) =>
+          ownerId && prev.registryOwnerId === ownerId
+            ? { ...prev, inspections: [answer.inspection, ...prev.inspections] }
+            : prev
+        );
+        return null;
+      }
+      const file = storeRef.current.attachments.find((att) => att.id === queuedFileId(op));
+      return file && op.objectId ? uploadFile(session, { object_id: op.objectId }, file) : null;
+    },
+    [updateStore]
+  );
+
+  /** Sends this account's queued edits, inspections and files, oldest first, until none is left or the server is unreachable. */
   const pushQueuedEdits = useCallback(
     (): Promise<PushReport> =>
       exclusively(async () => {
@@ -542,6 +617,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (!op) return report;
           updateStore((prev) => Repository.markEditAttempted(prev, op.operationId));
           try {
+            if (op.entityType !== 'infrastructure') {
+              const error = await pushObjectRecord(session, op);
+              if (error) {
+                const text = apiErrorText(storeRef.current.preferences.locale, error);
+                updateStore((prev) => Repository.refuseEdit(prev, op, text, null));
+                report.refused.set(op.operationId, { error, serverVersion: null });
+              } else {
+                updateStore((prev) => Repository.discardEdit(prev, op.operationId));
+                report.pushed++;
+              }
+              continue;
+            }
             const result = await pushEdit(session, op);
             if (result.ok) {
               updateStore((prev) => Repository.settleEdit(prev, op, result.object));
@@ -561,7 +648,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         }
       }),
-    [exclusively, mergeObject, updateStore]
+    [exclusively, mergeObject, pushObjectRecord, updateStore]
   );
 
   /** Sends the user's queued reports and their photos, oldest first. */
@@ -586,7 +673,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 updateStore((prev) => Repository.discardEdit(prev, op.operationId));
                 continue;
               }
-              if (!(await uploadReportFile(userSession, op.objectId, photo))) result.photosRefused++;
+              if (await uploadFile(userSession, { report_id: op.objectId }, photo)) result.photosRefused++;
               updateStore((prev) => Repository.removeAttachment(prev, photo.id));
               continue;
             }
@@ -699,6 +786,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (document.hidden) return;
       if (personalOwnerId) refreshPersonalData().catch(() => undefined);
       if (adminUnlocked) refreshManagedReports().catch(() => undefined);
+      if (isEmployee) refreshRoutes().catch(() => undefined);
     };
     refresh();
     const interval = window.setInterval(refresh, POLL_INTERVAL_MS);
@@ -707,7 +795,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [adminUnlocked, isEffectiveOffline, personalOwnerId, refreshManagedReports, refreshPersonalData]);
+  }, [
+    adminUnlocked,
+    isEffectiveOffline,
+    isEmployee,
+    personalOwnerId,
+    refreshManagedReports,
+    refreshPersonalData,
+    refreshRoutes,
+  ]);
 
   const updateProfileName = useCallback(
     async (newName: string) => {
@@ -748,15 +844,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       updateStore((prev) => {
         const isDropped = (op: SyncOperationEntity) => Boolean(op.ownerId) && op.ownerId === accountId;
-        const droppedReports = new Set(
-          prev.syncQueue.filter((op) => isDropped(op) && isReportOperation(op)).map((op) => op.objectId)
-        );
+        const dropped = prev.syncQueue.filter(isDropped);
+        const droppedReports = new Set(dropped.filter(isReportOperation).map((op) => op.objectId));
+        const droppedFiles = new Set(dropped.map(queuedFileId));
         return {
           ...prev,
           accounts: prev.accounts.filter((a) => a.id !== accountId),
           syncQueue: prev.syncQueue.filter((op) => !isDropped(op)),
           attachments: prev.attachments.filter(
-            (att) => att.reportId === null || !droppedReports.has(att.reportId)
+            (att) =>
+              !droppedFiles.has(att.id) && (att.reportId === null || !droppedReports.has(att.reportId))
           ),
           preferences: { ...prev.preferences, leaseExpiresAtMs: 0 },
         };
@@ -806,7 +903,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (isEffectiveOffline) return { status: 'queued', objectId: localId };
       const { saved, refused } = await pushQueuedEdits();
       const object = saved.get(operationId);
-      if (object) return { status: 'saved', objectId: object.id };
+      if (object) {
+        if (refused.size > 0) {
+          // Deferred: it must win over the caller's success message.
+          const text = L10n.text(before.preferences.locale, 'editRefusedMsg');
+          window.setTimeout(() => setMessage(text));
+        }
+        return { status: 'saved', objectId: object.id };
+      }
       const refusal = refused.get(operationId);
       if (!refusal) return { status: 'queued', objectId: localId };
       setMessage(apiErrorText(before.preferences.locale, refusal.error));
@@ -870,27 +974,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const addInspection = useCallback(
-    (
-      objectId: string,
-      condition: string,
-      operationalStatus: string,
-      notes: string,
-      nextInspectionDate: string | null
-    ) => {
-      const inspectorName = account?.fullName ?? 'Xodim';
-      updateStore((prev) =>
-        Repository.addInspection(prev, {
-          objectId,
-          inspectorName,
-          condition,
-          operationalStatus,
-          notes,
-          nextInspectionDate,
-        })
-      );
-      setMessage('Tekshiruv saqlandi.');
+    async (params: InspectionParams): Promise<boolean> => {
+      const inspector = employeeSession()?.getAccount();
+      if (!inspector) return false;
+      const before = storeRef.current;
+      const locale = before.preferences.locale;
+      const { next, operation } = Repository.queueInspection(before, params, inspector);
+      // Keep the form open with its data instead of queueing an inspection that would vanish on reload.
+      if (!updateStore(() => next)) {
+        storeRef.current = before;
+        setStore(before);
+        return false;
+      }
+      if (!isEffectiveOffline) {
+        const refusal = (await pushQueuedEdits()).refused.get(operation.operationId);
+        if (refusal) {
+          updateStore((prev) => Repository.discardEdit(prev, operation.operationId));
+          setMessage(apiErrorText(locale, refusal.error));
+          return false;
+        }
+      }
+      const isQueued = storeRef.current.syncQueue.some((op) => op.operationId === operation.operationId);
+      setMessage(L10n.text(locale, isQueued ? 'queued_offline' : 'inspectionSavedMsg'));
+      return true;
     },
-    [account, updateStore]
+    [isEffectiveOffline, pushQueuedEdits, updateStore]
   );
 
   const submitReport = useCallback(
@@ -925,40 +1033,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [isEffectiveOffline, pushQueuedReports, updateStore]
   );
 
-  const requestRoute = useCallback(
-    (
-      objectId: string,
-      origin: GeoPoint,
-      onDone: (res: { ok: true; route: ApprovedRouteEntity } | { ok: false; error: string }) => void
-    ) => {
-      const object = allObjects.find((o) => o.id === objectId);
-      if (!account || !object) return;
-      const res = Repository.requestRoute(storeRef.current, object, origin, account.id);
-      if (res.ok) {
-        updateStore(() => res.next);
-        onDone({ ok: true, route: res.route });
-      } else {
-        onDone({ ok: false, error: res.error });
+  /** Routes are calculated and decided on the server, so unlike edits these steps are never queued. */
+  const runRouteStep = useCallback(
+    async (
+      doneMessageKey: string,
+      step: (session: AuthSession) => Promise<ApprovedRouteEntity>
+    ): Promise<boolean> => {
+      const locale = storeRef.current.preferences.locale;
+      const session = employeeSession();
+      const ownerId = session?.getAccount()?.id;
+      if (!session || !ownerId) return false;
+      if (isEffectiveOffline) {
+        setMessage(L10n.text(locale, 'routeNeedsNetworkMsg'));
+        return false;
+      }
+      try {
+        await exclusively(async () => {
+          const route = await step(session);
+          replaceRoutes(session, ownerId, (prev) => [route, ...prev.filter((r) => r.id !== route.id)]);
+        });
+        setMessage(L10n.text(locale, doneMessageKey));
+        return true;
+      } catch (err) {
+        showApiError(err);
+        // Someone else may have decided on it already.
+        refreshRoutes().catch(() => undefined);
+        return false;
       }
     },
-    [account, allObjects, updateStore]
+    [exclusively, isEffectiveOffline, refreshRoutes, replaceRoutes, showApiError]
+  );
+
+  const requestRoute = useCallback(
+    (objectId: string, origin: GeoPoint) =>
+      runRouteStep('routeRequestedMsg', (session) => sendRouteRequest(session, objectId, origin)),
+    [runRouteStep]
   );
 
   const approveRoute = useCallback(
-    (routeId: string) => {
-      const approver = account?.fullName ?? 'Rahbar';
-      updateStore((prev) => Repository.approveRoute(prev, routeId, approver));
-      setMessage('Marshrut tasdiqlandi.');
-    },
-    [account, updateStore]
+    (routeId: string) =>
+      void runRouteStep('routeApprovedMsg', (session) => decideRoute(session, routeId, 'approve')),
+    [runRouteStep]
   );
 
   const withdrawRoute = useCallback(
-    (routeId: string) => {
-      updateStore((prev) => Repository.withdrawRoute(prev, routeId));
-      setMessage('Marshrut bekor qilindi.');
-    },
-    [updateStore]
+    (routeId: string) =>
+      void runRouteStep('routeWithdrawnMsg', (session) => decideRoute(session, routeId, 'withdraw')),
+    [runRouteStep]
   );
 
   const synchronize = useCallback(async () => {
@@ -1088,16 +1209,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [allObjects, incidents, store.syncedIds, syncQueue]
   );
 
-  const getInspectionsForObject = useCallback(
-    (objectId: string) => store.inspections.filter((i) => i.objectId === (store.syncedIds[objectId] ?? objectId)),
-    [store.inspections, store.syncedIds]
-  );
-
-  const getAttachmentsForObject = useCallback(
-    (objectId: string) => store.attachments.filter((a) => a.objectId === (store.syncedIds[objectId] ?? objectId)),
-    [store.attachments, store.syncedIds]
-  );
-
   const startOfflineAreaDownload = useCallback(
     (params: {
       name: string;
@@ -1191,7 +1302,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     mapMarkers,
     myReports,
     managedReports,
-    approvedRoutes: store.routes,
+    approvedRoutes,
+    registrySession: adminUnlocked ? adminSession : userSession,
+    savedInspections,
+    queuedFiles: store.attachments,
     syncQueue,
     notifications,
     savedOfflineAreas: store.offlineAreas,
@@ -1225,8 +1339,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     markNotificationRead,
     markAllNotificationsRead,
     getObjectById,
-    getInspectionsForObject,
-    getAttachmentsForObject,
     startOfflineAreaDownload,
     toggleOfflineAreaPauseResume,
     deleteOfflineArea,

@@ -35,6 +35,8 @@ export const SyncScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = (
   const entityLabel = (type: string) => {
     if (type === 'emergency_incident') return L10n.text(locale, 'entityEmergencyIncident');
     if (type === 'citizen_report') return L10n.text(locale, 'entityCitizenReport');
+    if (type === 'inspection') return L10n.text(locale, 'check');
+    if (type === 'object_file') return L10n.text(locale, 'attachments');
     return L10n.text(locale, 'entityInfrastructure');
   };
 
