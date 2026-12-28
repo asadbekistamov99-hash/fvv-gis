@@ -1,4 +1,5 @@
 import { AppLocale } from '../types/gis';
+import { ApiError } from './apiClient';
 
 export const APP_LOCALES: { code: AppLocale; displayName: string }[] = [
   { code: 'uz', displayName: 'O‘zbekcha' },
@@ -71,6 +72,7 @@ const STRINGS: Record<string, Record<AppLocale, string>> = {
   under_review: { uz: 'Ko‘rib chiqilmoqda', ru: 'На проверке', en: 'Under review' },
   approved: { uz: 'Tasdiqlangan', ru: 'Одобрен', en: 'Approved' },
   published: { uz: 'Nashr etilgan', ru: 'Опубликован', en: 'Published' },
+  verified: { uz: 'Tasdiqlangan', ru: 'Подтверждён', en: 'Verified' },
   rejected: { uz: 'Rad etilgan', ru: 'Отклонён', en: 'Rejected' },
   requires_correction: {
     uz: 'Tuzatish kerak',
@@ -611,16 +613,9 @@ const STRINGS: Record<string, Record<AppLocale, string>> = {
     en: 'Admin panel sign in',
   },
   adminLoginSubtitle: {
-    uz: 'Tizim boshqaruvchisi hisob ma’lumotlarini kiriting',
-    ru: 'Введите учётные данные администратора системы',
-    en: 'Enter administrator credentials to continue',
-  },
-  adminLoginLabel: { uz: 'Login', ru: 'Логин', en: 'Login' },
-  adminPasswordLabel: { uz: 'Parol', ru: 'Пароль', en: 'Password' },
-  adminInvalidCredentials: {
-    uz: 'Login yoki parol noto‘g‘ri.',
-    ru: 'Неверный логин или пароль.',
-    en: 'Invalid login or password.',
+    uz: 'Administrator telefoni, SMS kod va autentifikator talab qilinadi',
+    ru: 'Нужны телефон администратора, код из SMS и аутентификатор',
+    en: 'Requires the administrator phone, an SMS code and an authenticator app',
   },
   adminSubmittedObjects: {
     uz: 'Obyektlar nazorati',
@@ -668,14 +663,14 @@ const STRINGS: Record<string, Record<AppLocale, string>> = {
     en: 'Back to admin panel',
   },
   adminClosedMsg: {
-    uz: 'Admin paneli yopildi. Qayta kirish uchun parol talab qilinadi.',
-    ru: 'Панель администратора закрыта. Для повторного входа требуется пароль.',
-    en: 'Admin panel closed. Password is required to enter again.',
+    uz: 'Admin paneli yopildi. Qayta kirish uchun yana tasdiqlash kerak.',
+    ru: 'Панель администратора закрыта. Для входа снова потребуется подтверждение.',
+    en: 'Admin panel closed. You will need to verify again to re-enter.',
   },
   adminPasswordRequiredHint: {
-    uz: 'Yopilgandan so‘ng qayta kirish faqat login va parol bilan amalga oshiriladi',
-    ru: 'После закрытия повторный вход возможен только по логину и паролю',
-    en: 'After closing, re-entry requires login and password',
+    uz: 'Yopilgandan so‘ng qayta kirish SMS kod va autentifikator bilan amalga oshiriladi',
+    ru: 'После закрытия для входа снова нужны код из SMS и аутентификатор',
+    en: 'After closing, re-entry requires an SMS code and an authenticator',
   },
   layerRelief: { uz: 'Relyef', ru: 'Рельеф', en: 'Terrain' },
   layerTraffic: { uz: 'Tirbandlik', ru: 'Пробки', en: 'Traffic' },
@@ -738,6 +733,64 @@ const STRINGS: Record<string, Record<AppLocale, string>> = {
     en: 'Powered by Google Maps Platform (Satellite Hybrid, Live Traffic, Transit, Bicycling & Street View 360°) with automatic offline fallback.',
   },
   liveTrafficLabel: { uz: 'Jonli trafik', ru: 'Пробки онлайн', en: 'Live traffic' },
+  codeFormatMsg: {
+    uz: '6 xonali tasdiqlash kodini kiriting.',
+    ru: 'Введите 6-значный код подтверждения.',
+    en: 'Enter the 6-digit verification code.',
+  },
+  mfaTitle: {
+    uz: 'Ikki bosqichli himoya',
+    ru: 'Двухэтапная защита',
+    en: 'Two-step verification',
+  },
+  mfaCodeLabel: {
+    uz: 'Autentifikator ilovasidagi kod',
+    ru: 'Код из приложения-аутентификатора',
+    en: 'Code from your authenticator app',
+  },
+  mfaSetupHint: {
+    uz: 'Ushbu maxfiy kalitni autentifikator ilovasiga (masalan, Google Authenticator) qo‘shing va u ko‘rsatgan kodni kiriting. Kalit qayta ko‘rsatilmaydi.',
+    ru: 'Добавьте этот секретный ключ в приложение-аутентификатор (например, Google Authenticator) и введите код из него. Ключ больше не будет показан.',
+    en: 'Add this secret key to an authenticator app such as Google Authenticator, then enter the code it shows. The key will not be shown again.',
+  },
+  adminRoleRequiredMsg: {
+    uz: 'Bu hisob administrator emas.',
+    ru: 'Эта учётная запись не администратор.',
+    en: 'This account is not an administrator.',
+  },
+  serverUnavailableMsg: {
+    uz: 'Server bilan aloqa yo‘q. Internetni tekshirib, qayta urinib ko‘ring.',
+    ru: 'Нет связи с сервером. Проверьте интернет и попробуйте снова.',
+    en: 'Cannot reach the server. Check your connection and try again.',
+  },
+  requestFailedMsg: {
+    uz: 'So‘rov bajarilmadi. Keyinroq qayta urinib ko‘ring.',
+    ru: 'Запрос не выполнен. Повторите попытку позже.',
+    en: 'The request failed. Try again later.',
+  },
+  accountNotAcceptedMsg: {
+    uz: 'Bu raqam ro‘yxatdan o‘tmagan yoki server hozircha faqat sinov hisoblarini qabul qiladi.',
+    ru: 'Номер не зарегистрирован, либо сервер пока принимает только тестовые учётные записи.',
+    en: 'This number is not registered, or the server currently accepts only test accounts.',
+  },
+  sessionEndedMsg: {
+    uz: 'Sessiya tugadi yoki ruxsatlaringiz o‘zgardi. Qayta kiring.',
+    ru: 'Сеанс завершён или ваши права изменились. Войдите снова.',
+    en: 'Your session ended or your access changed. Sign in again.',
+  },
+  leaseRenewedMsg: {
+    uz: 'Operativ ruxsat yangilandi.',
+    ru: 'Оперативный допуск продлён.',
+    en: 'Operational access renewed.',
+  },
+  profileUpdatedMsg: { uz: 'Profil yangilandi.', ru: 'Профиль обновлён.', en: 'Profile updated.' },
+  adminChangeRole: { uz: 'Rolni o‘zgartirish', ru: 'Изменить роль', en: 'Change role' },
+  adminRoleChangedMsg: { uz: 'Rol o‘zgartirildi.', ru: 'Роль изменена.', en: 'Role changed.' },
+  adminDecisionNote: {
+    uz: 'Ma’lumotnoma yoki rad etish sababi',
+    ru: 'Основание или причина отказа',
+    en: 'Reference or rejection reason',
+  },
   demoTrafficLabel: { uz: 'Trafik (demo)', ru: 'Пробки (демо)', en: 'Traffic (demo)' },
   gpsUnavailableMsg: {
     uz: 'GPS joylashuvi aniqlanmadi. Ruxsatni tekshiring yoki nuqtani qo‘lda belgilang.',
@@ -766,3 +819,11 @@ export const L10n = {
     return uz;
   },
 };
+
+/** Text for a failed API call: the server's own explanation where it gave one. */
+export function apiErrorText(locale: AppLocale, err: unknown): string {
+  if (!(err instanceof ApiError)) return L10n.text(locale, 'requestFailedMsg');
+  if (err.isUnreachable) return L10n.text(locale, 'serverUnavailableMsg');
+  if (err.code === 'live_intake_disabled') return L10n.text(locale, 'accountNotAcceptedMsg');
+  return err.message || L10n.text(locale, 'requestFailedMsg');
+}

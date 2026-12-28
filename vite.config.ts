@@ -10,6 +10,7 @@ export default defineConfig(({ mode }) => {
     process.env.VITE_GOOGLE_MAPS_API_KEY ||
     process.env.GOOGLE_MAPS_API_KEY ||
     '';
+  const apiProxy = { '/api': env.API_PROXY_TARGET || 'http://127.0.0.1:8000' };
 
   return {
     plugins: [react(), tailwindcss()],
@@ -35,6 +36,8 @@ export default defineConfig(({ mode }) => {
       host: '0.0.0.0',
       port: 3000,
       hmr: false,
+      proxy: apiProxy,
     },
+    preview: { proxy: apiProxy },
   };
 });

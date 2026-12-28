@@ -1,20 +1,19 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  ArrowLeft,
-  BadgeCheck,
-  KeyRound,
   LogIn,
   Map as MapIcon,
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
 import { localizedRegionName } from '../core/geoUtils';
-import { L10n } from '../core/localization';
-import { SeedData } from '../data/seedData';
+import { callApi } from '../core/apiClient';
+import { userSession } from '../core/authSession';
+import { L10n, apiErrorText } from '../core/localization';
 import { useApp } from '../context/AppContext';
-import { AppRoute, isAccountEmployee } from '../types/gis';
+import { AppRoute, OtpChallenge, UserAccountEntity, isAccountEmployee } from '../types/gis';
 import { BrandLogo } from '../components/BrandLogo';
 import { SectionCard } from '../components/CommonComponents';
+import { SignInCodeSteps } from '../components/SignInCodeSteps';
 
 const PHONE_REGEX = /^\+998\d{9}$/;
 
@@ -25,26 +24,59 @@ export const AuthScreen: React.FC<{
   const {
     state,
     regions,
-    requestLoginOtp,
-    requestRegisterOtp,
-    verifyOtp,
-    cancelAuthChallenge,
+    completeSignIn,
   } = useApp();
   const locale = state.locale;
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [phone, setPhone] = useState('+998900000011');
+  const [phone, setPhone] = useState('+998');
   const [fullName, setFullName] = useState('');
   const [password, setPassword] = useState('');
   const [isEmployeeApp, setIsEmployeeApp] = useState(false);
-  const [organizationId, setOrganizationId] = useState(SeedData.demoOrganizations[0].id);
+  const [organizationId, setOrganizationId] = useState('');
   const [regionId, setRegionId] = useState(regions[0]?.id ?? 'UZ-TK');
+  const [organizationName, setOrganizationName] = useState('');
   const [department, setDepartment] = useState('');
   const [verificationRef, setVerificationRef] = useState('');
-  const [otpCode, setOtpCode] = useState('123456');
   const [localError, setLocalError] = useState<string | null>(null);
 
-  const challenge = state.authChallenge;
+  const [busy, setBusy] = useState(false);
+  const [challenge, setChallenge] = useState<OtpChallenge | null>(null);
+  const [organizations, setOrganizations] = useState<{ id: string; name: string }[]>([]);
+  // Test accounts are offered and registered only where the server says it accepts them.
+  const [acceptsTestAccounts, setAcceptsTestAccounts] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    callApi<{ synthetic_accounts_enabled: boolean; live_intake_enabled: boolean }>('/public/config')
+      .then((config) => {
+        if (active) {
+          setAcceptsTestAccounts(config.synthetic_accounts_enabled && !config.live_intake_enabled);
+        }
+      })
+      .catch(() => undefined); // Submitting the form reports an unreachable server.
+    callApi<{ items: { id: string; name: string }[] }>('/public/registration/organizations')
+      .then(({ items }) => {
+        if (!active) return;
+        setOrganizations(items);
+        setOrganizationId(items[0]?.id ?? '');
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const requestCode = async (request: Promise<OtpChallenge>) => {
+    setBusy(true);
+    try {
+      setChallenge(await request);
+    } catch (err) {
+      setLocalError(apiErrorText(locale, err));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleRequestOtp = (e: React.FormEvent) => {
     e.preventDefault();
@@ -63,7 +95,7 @@ export const AuthScreen: React.FC<{
     }
 
     if (mode === 'login') {
-      requestLoginOtp(cleanPhone);
+      void requestCode(userSession.requestLoginOtp(cleanPhone));
       return;
     }
 
@@ -86,34 +118,25 @@ export const AuthScreen: React.FC<{
       return;
     }
 
-    requestRegisterOtp({
-      phone: cleanPhone,
-      fullName: fullName.trim(),
-      isEmployeeApplication: isEmployeeApp,
-      organizationId: isEmployeeApp ? organizationId : null,
-      regionId: isEmployeeApp ? regionId : null,
-      department: isEmployeeApp ? department.trim() : null,
-      verificationReference: isEmployeeApp ? verificationRef.trim() : null,
-    });
+    void requestCode(
+      userSession.requestRegisterOtp({
+        phone: cleanPhone,
+        password,
+        fullName: fullName.trim(),
+        isEmployeeApplication: isEmployeeApp,
+        organizationId: organizationId || null,
+        organizationName: organizationName.trim(),
+        regionId,
+        department: department.trim(),
+        verificationReference: verificationRef.trim(),
+        isSynthetic: acceptsTestAccounts,
+      })
+    );
   };
 
-  const handleVerifyOtp = (e: React.FormEvent) => {
-    e.preventDefault();
-    setLocalError(null);
-    if (!/^\d{6}$/.test(otpCode.trim())) {
-      setLocalError(
-        L10n.pick(
-          locale,
-          '6 xonali tasdiqlash kodini kiriting.',
-          'Введите 6-значный код подтверждения.',
-          'Enter the 6-digit verification code.'
-        )
-      );
-      return;
-    }
-    verifyOtp(otpCode.trim(), (acc) => {
-      onAuthenticated(isAccountEmployee(acc) ? { name: 'registry' } : { name: 'home' });
-    });
+  const handleSignedIn = async (account: UserAccountEntity) => {
+    await completeSignIn();
+    onAuthenticated(isAccountEmployee(account) ? { name: 'registry' } : { name: 'home' });
   };
 
   if (challenge) {
@@ -124,68 +147,13 @@ export const AuthScreen: React.FC<{
           <p className="font-display text-lg font-extrabold text-[var(--ink)]">FVV GIS</p>
         </div>
         <SectionCard>
-          <form onSubmit={handleVerifyOtp} className="space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-[var(--primary-container)] text-[var(--on-primary-container)]">
-                <KeyRound className="w-5 h-5" />
-              </div>
-              <div>
-                <h2 className="font-display text-lg font-extrabold text-[var(--ink)]">
-                  {L10n.text(locale, 'verify')}
-                </h2>
-                <p className="text-xs font-mono text-[var(--ink-muted)]">{challenge.phone}</p>
-              </div>
-            </div>
-
-            <div className="rounded-xl bg-[var(--tertiary-container)] text-[var(--on-tertiary-container)] px-3.5 py-2.5 text-xs font-bold flex items-center justify-between">
-              <span>{L10n.pick(locale, 'Demo OTP kodi', 'Демо OTP-код', 'Demo OTP code')}</span>
-              <span className="font-mono text-sm tracking-widest" data-testid="auth_demo_otp_badge">
-                {challenge.devOtp}
-              </span>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[var(--ink-muted)] mb-1">
-                {L10n.text(locale, 'code')}
-              </label>
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                value={otpCode}
-                onChange={(e) => setOtpCode(e.target.value)}
-                data-testid="auth_otp_input"
-                className="w-full h-12 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-4 text-base font-mono tracking-[0.25em] text-[var(--ink)] focus:outline-none focus:border-[var(--primary)]"
-              />
-            </div>
-
-            {(localError || state.authError) && (
-              <p className="text-xs font-semibold text-[var(--error)]">{localError ?? state.authError}</p>
-            )}
-
-            <div className="flex gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setLocalError(null);
-                  cancelAuthChallenge();
-                }}
-                className="h-12 px-4 rounded-xl border border-[var(--outline)] text-sm font-semibold text-[var(--ink)] inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span>{L10n.text(locale, 'cancel')}</span>
-              </button>
-              <button
-                type="submit"
-                disabled={state.authBusy}
-                data-testid="auth_verify_otp_button"
-                className="flex-1 h-12 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-95 cursor-pointer"
-              >
-                <BadgeCheck className="w-4 h-4" />
-                <span>{L10n.text(locale, 'verify')}</span>
-              </button>
-            </div>
-          </form>
+          <SignInCodeSteps
+            locale={locale}
+            session={userSession}
+            challenge={challenge}
+            onCancel={() => setChallenge(null)}
+            onSignedIn={handleSignedIn}
+          />
         </SectionCard>
       </div>
     );
@@ -237,7 +205,7 @@ export const AuthScreen: React.FC<{
       </div>
 
       {/* Quick Demo Accounts */}
-      {mode === 'login' && (
+      {mode === 'login' && acceptsTestAccounts && (
         <SectionCard
           title={L10n.pick(locale, 'Tezkor demo hisoblar', 'Быстрый вход (Демо)', 'Quick demo accounts')}
         >
@@ -346,6 +314,7 @@ export const AuthScreen: React.FC<{
                   <button
                     type="button"
                     onClick={() => setIsEmployeeApp(true)}
+                    data-testid="auth_type_employee"
                     className={`py-2.5 px-3 rounded-xl border text-xs font-bold cursor-pointer inline-flex items-center justify-center gap-1 ${
                       isEmployeeApp
                         ? 'bg-[var(--primary-container)] text-[var(--on-primary-container)] border-[var(--primary)]'
@@ -364,17 +333,26 @@ export const AuthScreen: React.FC<{
                     <label className="block text-xs font-semibold text-[var(--ink-muted)] mb-1">
                       {L10n.text(locale, 'organization')}
                     </label>
-                    <select
-                      value={organizationId}
-                      onChange={(e) => setOrganizationId(e.target.value)}
-                      className="w-full h-11 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3 text-sm text-[var(--ink)]"
-                    >
-                      {SeedData.demoOrganizations.map((org) => (
-                        <option key={org.id} value={org.id}>
-                          {org.label}
-                        </option>
-                      ))}
-                    </select>
+                    {organizations.length > 0 ? (
+                      <select
+                        value={organizationId}
+                        onChange={(e) => setOrganizationId(e.target.value)}
+                        className="w-full h-11 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3 text-sm text-[var(--ink)]"
+                      >
+                        {organizations.map((org) => (
+                          <option key={org.id} value={org.id}>
+                            {org.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        value={organizationName}
+                        onChange={(e) => setOrganizationName(e.target.value)}
+                        className="w-full h-11 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3.5 text-sm text-[var(--ink)]"
+                      />
+                    )}
                   </div>
 
                   <div>
@@ -401,6 +379,7 @@ export const AuthScreen: React.FC<{
                     <input
                       type="text"
                       value={department}
+                      data-testid="auth_department_input"
                       onChange={(e) => setDepartment(e.target.value)}
                       className="w-full h-11 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3.5 text-sm text-[var(--ink)]"
                     />
@@ -413,6 +392,7 @@ export const AuthScreen: React.FC<{
                     <input
                       type="text"
                       value={verificationRef}
+                      data-testid="auth_reference_input"
                       onChange={(e) => setVerificationRef(e.target.value)}
                       className="w-full h-11 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3.5 text-sm text-[var(--ink)]"
                     />
@@ -422,15 +402,17 @@ export const AuthScreen: React.FC<{
             </>
           )}
 
-          {(localError || state.authError) && (
-            <p className="text-xs font-semibold text-[var(--error)]">{localError ?? state.authError}</p>
+          {localError && (
+            <p data-testid="auth_error" className="text-xs font-semibold text-[var(--error)]">
+              {localError}
+            </p>
           )}
 
           <button
             type="submit"
-            disabled={state.authBusy}
+            disabled={busy}
             data-testid="auth_continue_button"
-            className="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-sm font-bold hover:opacity-95 cursor-pointer"
+            className="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-sm font-bold hover:opacity-95 cursor-pointer disabled:opacity-50"
           >
             {L10n.text(locale, 'continue')}
           </button>

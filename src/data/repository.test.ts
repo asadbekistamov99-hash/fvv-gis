@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ADMIN_ACCOUNT_ID, sanitizePreferencesForStorage } from '../core/adminSession';
 import { UserAccountEntity, isNotificationVisibleTo } from '../types/gis';
 import { Repository, StoreSnapshot, findObjectWithQueuedEdits, loadStore, saveStore } from './repository';
 
@@ -38,15 +37,37 @@ test('saveStore reports a refused write', () => {
   assert.equal(saveStore(seed()), false);
 });
 
-test('the admin account the repository activates is stripped before storage', () => {
-  const { next } = Repository.loginAsAdminInspector(seed());
-  assert.equal(next.preferences.activeAccountId, ADMIN_ACCOUNT_ID);
-  assert.equal(sanitizePreferencesForStorage(next.preferences).activeAccountId, null);
+test('records of a local account follow its phone number to the server account', () => {
+  const store = seed();
+  const local = accountByPhone(store, '+998900000001');
+  const server = { ...local, id: 'server-id' };
+  const queued = Repository.submitCitizenReport(store, {
+    userId: local.id,
+    category: 'other',
+    description: 'x',
+    regionId: 'UZ-TK',
+    location: null,
+    contactPhone: null,
+    attachmentCount: 0,
+    isOffline: true,
+  }).next;
+
+  const adopted = Repository.adoptLocalRecords(queued, server);
+  const owned = (s: StoreSnapshot, id: string) => s.reports.filter((r) => r.userId === id).length;
+  assert.equal(owned(adopted, local.id), 0);
+  assert.equal(owned(adopted, server.id), owned(queued, local.id));
+  assert.equal(JSON.parse(adopted.syncQueue[0].payloadJson).user_id, server.id);
+  assert.equal(Repository.adoptLocalRecords(adopted, server), adopted);
+
+  const stranger = { ...server, id: 'other', phone: '+998901112233' };
+  assert.deepEqual(Repository.adoptLocalRecords(adopted, stranger).reports, adopted.reports);
 });
 
-test('the admin account cannot be entered through phone OTP', () => {
-  const { next, account } = Repository.loginAsAdminInspector(seed());
-  assert.equal(Repository.requestLoginOtp(next, account.phone).ok, false);
+test('synchronizing does not extend the operational lease by itself', () => {
+  const store = seed();
+  const employee = accountByPhone(store, '+998900000011');
+  const { next } = Repository.synchronizeQueue(store, employee, true);
+  assert.equal(next.preferences.leaseExpiresAtMs, store.preferences.leaseExpiresAtMs);
 });
 
 test('notifications reach only their audience', () => {

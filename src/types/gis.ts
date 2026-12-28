@@ -85,8 +85,14 @@ export const SUPERVISOR_ROLES = new Set([
   'super_administrator',
 ]);
 
+export const ADMIN_ROLES = new Set(['system_administrator', 'super_administrator']);
+
 export function isAccountEmployee(acc: UserAccountEntity | null | undefined): boolean {
   return Boolean(acc && EMPLOYEE_ROLES.has(acc.role) && acc.employeeStatus === 'verified');
+}
+
+export function isAccountAdmin(acc: UserAccountEntity | null | undefined): boolean {
+  return isAccountEmployee(acc) && Boolean(acc && ADMIN_ROLES.has(acc.role));
 }
 
 export function canAccountReviewOrPublish(acc: UserAccountEntity | null | undefined): boolean {
@@ -211,7 +217,6 @@ export interface ObjectAttachmentEntity {
 export interface AppPreferences {
   locale: AppLocale;
   darkTheme: boolean;
-  activeAccountId: string | null;
   offlineMode: boolean;
   leaseExpiresAtMs: number;
   lastSyncAtMs: number;
@@ -309,9 +314,8 @@ export function getClusterWorstStatus(items: GisRegistryItem[]): string {
 export interface OtpChallenge {
   challengeId: string;
   phone: string;
-  devOtp: string;
-  isRegister: boolean;
-  pendingAccount: UserAccountEntity | null;
+  /** Sent back only by a development server; otherwise the code arrives by SMS. */
+  devOtp: string | null;
 }
 
 export interface EmergencySubmissionResult {

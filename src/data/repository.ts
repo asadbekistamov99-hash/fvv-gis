@@ -9,7 +9,6 @@ import {
   InspectionEntity,
   NotificationEntity,
   ObjectAttachmentEntity,
-  OtpChallenge,
   RegionEntity,
   SyncFlushResult,
   SyncOperationEntity,
@@ -17,7 +16,6 @@ import {
   isAccountEmployee,
   isNotificationVisibleTo,
 } from '../types/gis';
-import { ADMIN_ACCOUNT_ID } from '../core/adminSession';
 import { GeoUtils, representativePoint } from '../core/geoUtils';
 import { OfflineAreaRecord } from '../core/offlineMapManager';
 import { SeedData } from './seedData';
@@ -34,6 +32,7 @@ export interface StoreSnapshot {
   preferences: AppPreferences;
   regions: RegionEntity[];
   categories: CategoryEntity[];
+  /** Owners of the records on this device; not a source of roles or permissions. */
   accounts: UserAccountEntity[];
   infrastructure: InfrastructureObjectEntity[];
   inspections: InspectionEntity[];
@@ -67,7 +66,6 @@ function createInitialStore(): StoreSnapshot {
     preferences: {
       locale: 'uz',
       darkTheme: true,
-      activeAccountId: null,
       offlineMode: false,
       leaseExpiresAtMs: 0,
       lastSyncAtMs: 0,
@@ -250,105 +248,38 @@ function deserializeEmergencyPayload(
   };
 }
 
+function replaceQueuedUserId(payloadJson: string, fromId: string, toId: string): string {
+  try {
+    const payload = JSON.parse(payloadJson) as Record<string, unknown>;
+    if (payload.user_id === fromId) payload.user_id = toId;
+    if (payload.reporter_user_id === fromId) payload.reporter_user_id = toId;
+    return JSON.stringify(payload);
+  } catch {
+    return payloadJson;
+  }
+}
+
 export const Repository = {
-  requestLoginOtp(store: StoreSnapshot, phone: string): { ok: true; challenge: OtpChallenge } | { ok: false; error: string } {
-    const cleanPhone = phone.trim();
-    // The admin panel account is only reachable through its own password form.
-    const account = store.accounts.find((a) => a.phone === cleanPhone && a.id !== ADMIN_ACCOUNT_ID);
-    if (!account) {
-      return {
-        ok: false,
-        error: 'Bu telefon raqami ro‘yxatdan o‘tmagan. Demo hisobdan foydalaning yoki ro‘yxatdan o‘ting.',
-      };
-    }
+  /**
+   * Records on this device may belong to a local account made before sign-in moved to the server.
+   * The verified phone number proves ownership, so they follow the user to the server account.
+   */
+  adoptLocalRecords(store: StoreSnapshot, account: UserAccountEntity): StoreSnapshot {
+    const local = store.accounts.find((a) => a.phone === account.phone);
+    if (local?.id === account.id) return store;
+    if (!local) return { ...store, accounts: [...store.accounts, account] };
+    const adoptId = <T extends string | null>(id: T) => (id === local.id ? account.id : id);
     return {
-      ok: true,
-      challenge: {
-        challengeId: makeUuid(),
-        phone: account.phone,
-        devOtp: '123456',
-        isRegister: false,
-        pendingAccount: account,
-      },
-    };
-  },
-
-  requestRegisterOtp(
-    store: StoreSnapshot,
-    params: {
-      phone: string;
-      fullName: string;
-      isEmployeeApplication: boolean;
-      organizationId: string | null;
-      regionId: string | null;
-      department: string | null;
-      verificationReference: string | null;
-    }
-  ): { ok: true; challenge: OtpChallenge } | { ok: false; error: string } {
-    const cleanPhone = params.phone.trim();
-    if (store.accounts.some((a) => a.phone === cleanPhone)) {
-      return {
-        ok: false,
-        error: 'Bu raqam allaqachon ro‘yxatdan o‘tgan. Kirish bo‘limidan foydalaning.',
-      };
-    }
-    const newAccount: UserAccountEntity = {
-      id: `acc-${makeUuid().slice(0, 8)}`,
-      phone: cleanPhone,
-      fullName: params.fullName.trim(),
-      role: params.isEmployeeApplication ? 'pending_employee' : 'citizen',
-      employeeStatus: params.isEmployeeApplication ? 'pending_verification' : 'none',
-      organizationId: params.organizationId,
-      regionId: params.regionId,
-      districtId: params.regionId ? `DEMO-${params.regionId}` : null,
-      department: params.department?.trim() || null,
-      verificationReference: params.verificationReference?.trim() || null,
-      policyEpoch: 1,
-      isSynthetic: true,
-    };
-    return {
-      ok: true,
-      challenge: {
-        challengeId: makeUuid(),
-        phone: newAccount.phone,
-        devOtp: '123456',
-        isRegister: true,
-        pendingAccount: newAccount,
-      },
-    };
-  },
-
-  verifyOtp(
-    store: StoreSnapshot,
-    challenge: OtpChallenge,
-    code: string
-  ): { ok: true; next: StoreSnapshot; account: UserAccountEntity } | { ok: false; error: string } {
-    if (code.trim() !== challenge.devOtp) {
-      return {
-        ok: false,
-        error: `Tasdiqlash kodi noto‘g‘ri (demo kod: ${challenge.devOtp}).`,
-      };
-    }
-    const account = challenge.pendingAccount;
-    if (!account) {
-      return { ok: false, error: 'Hisob topilmadi.' };
-    }
-    const accounts = challenge.isRegister
-      ? [...store.accounts.filter((a) => a.id !== account.id), account]
-      : store.accounts;
-    const now = Date.now();
-    const leaseExpiresAtMs = isAccountEmployee(account) ? now + 8 * 3600_000 : 0;
-    const next: StoreSnapshot = {
       ...store,
-      accounts,
-      preferences: {
-        ...store.preferences,
-        activeAccountId: account.id,
-        leaseExpiresAtMs,
-        lastSyncAtMs: now,
-      },
+      accounts: store.accounts.map((a) => (a === local ? account : a)),
+      reports: store.reports.map((r) => ({ ...r, userId: adoptId(r.userId) })),
+      routes: store.routes.map((r) => ({ ...r, requestedBy: adoptId(r.requestedBy) })),
+      notifications: store.notifications.map((n) => ({ ...n, userId: adoptId(n.userId) })),
+      syncQueue: store.syncQueue.map((op) => ({
+        ...op,
+        payloadJson: replaceQueuedUserId(op.payloadJson, local.id, account.id),
+      })),
     };
-    return { ok: true, next, account };
   },
 
   saveInfrastructureObject(
@@ -998,9 +929,6 @@ export const Repository = {
     const nextPrefs: AppPreferences = {
       ...store.preferences,
       offlineMode: clearOfflineFlag ? false : store.preferences.offlineMode,
-      leaseExpiresAtMs: isAccountEmployee(account)
-        ? now + 8 * 3600_000
-        : store.preferences.leaseExpiresAtMs,
       lastSyncAtMs:
         pushedReports + pushedInfrastructure > 0 || clearOfflineFlag
           ? now
@@ -1086,78 +1014,6 @@ export const Repository = {
       notifications: store.notifications.map((n) =>
         n.readAt || !isNotificationVisibleTo(n, account) ? n : { ...n, readAt: nowIso }
       ),
-    };
-  },
-
-  loginAsAdminInspector(store: StoreSnapshot): { next: StoreSnapshot; account: UserAccountEntity } {
-    const adminId = ADMIN_ACCOUNT_ID;
-    const existing = store.accounts.find((a) => a.id === adminId);
-    const adminAccount: UserAccountEntity = existing
-      ? {
-          ...existing,
-          role: 'super_administrator',
-          employeeStatus: 'verified',
-        }
-      : {
-          id: adminId,
-          phone: '+998900000807',
-          fullName: 'Inspektor (Admin)',
-          role: 'super_administrator',
-          employeeStatus: 'verified',
-          organizationId: 'org-demo',
-          regionId: 'UZ-TK',
-          districtId: 'DEMO-UZ-TK',
-          department: 'Markaziy boshqaruv',
-          policyEpoch: 1,
-          isSynthetic: false,
-        };
-    const now = Date.now();
-    const accounts = existing
-      ? store.accounts.map((a) => (a.id === adminId ? adminAccount : a))
-      : [adminAccount, ...store.accounts];
-    return {
-      next: {
-        ...store,
-        accounts,
-        preferences: {
-          ...store.preferences,
-          activeAccountId: adminAccount.id,
-          leaseExpiresAtMs: now + 8 * 3600_000,
-          lastSyncAtMs: now,
-        },
-      },
-      account: adminAccount,
-    };
-  },
-
-  updateAccountVerification(
-    store: StoreSnapshot,
-    accountId: string,
-    approve: boolean,
-    role = 'verified_employee'
-  ): StoreSnapshot {
-    const nowIso = currentIsoUtc();
-    const target = store.accounts.find((a) => a.id === accountId);
-    if (!target) return store;
-    const updated: UserAccountEntity = {
-      ...target,
-      role: approve ? role : 'citizen',
-      employeeStatus: approve ? 'verified' : 'rejected',
-      policyEpoch: target.policyEpoch + 1,
-    };
-    const notif: NotificationEntity = {
-      id: makeUuid(),
-      userId: accountId,
-      title: approve ? 'Xodim maqomi tasdiqlandi' : 'Xodim arizasi rad etildi',
-      body: `${target.fullName} (${updated.role})`,
-      kind: 'account_verification',
-      readAt: null,
-      createdAt: nowIso,
-    };
-    return {
-      ...store,
-      accounts: store.accounts.map((a) => (a.id === accountId ? updated : a)),
-      notifications: [notif, ...store.notifications],
     };
   },
 

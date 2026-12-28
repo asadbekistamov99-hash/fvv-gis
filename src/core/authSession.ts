@@ -1,0 +1,306 @@
+import { OtpChallenge, UserAccountEntity } from '../types/gis';
+import { ApiError, callApi } from './apiClient';
+
+const USER_SESSION_KEY = 'fvv_gis_session_v1';
+const DEVICE_ID = 'web';
+
+interface ServerUser {
+  id: string;
+  phone: string;
+  full_name: string;
+  role: string;
+  employee_status: string | null;
+  organization_id: string | null;
+  region_id: string | null;
+  district_id: string | null;
+  policy_epoch: number;
+  is_synthetic: boolean;
+}
+
+interface SessionResponse {
+  access_token: string;
+  refresh_token: string;
+  user: ServerUser;
+}
+
+interface MfaRequiredResponse {
+  mfa_required: true;
+  mfa_setup_required: boolean;
+  mfa_challenge_token: string;
+}
+
+interface SessionRecord {
+  refreshToken: string;
+  account: UserAccountEntity;
+}
+
+export interface RegistrationParams {
+  phone: string;
+  password: string;
+  fullName: string;
+  isEmployeeApplication: boolean;
+  organizationId: string | null;
+  organizationName: string;
+  regionId: string | null;
+  department: string;
+  verificationReference: string;
+  isSynthetic: boolean;
+}
+
+export type OtpResult =
+  | { kind: 'signedIn'; account: UserAccountEntity }
+  | { kind: 'mfa'; token: string; setupRequired: boolean };
+
+export function toAccount(user: ServerUser): UserAccountEntity {
+  return {
+    id: user.id,
+    phone: user.phone,
+    fullName: user.full_name,
+    role: user.role,
+    employeeStatus: user.employee_status,
+    organizationId: user.organization_id,
+    regionId: user.region_id,
+    districtId: user.district_id,
+    policyEpoch: user.policy_epoch,
+    isSynthetic: user.is_synthetic,
+  };
+}
+
+async function toChallenge(
+  phone: string,
+  response: Promise<{ challenge_id: string; dev_otp?: string }>
+): Promise<OtpChallenge> {
+  const { challenge_id, dev_otp } = await response;
+  return { challengeId: challenge_id, phone, devOtp: dev_otp ?? null };
+}
+
+/**
+ * One signed-in server session. The refresh token is single-use: presenting an old one makes
+ * the server revoke the session, so refreshes are serialized within and across tabs.
+ */
+export class AuthSession {
+  /** Called when the server ends the session, as opposed to the user signing out. */
+  onExpired: (() => void) | null = null;
+
+  private record: SessionRecord | null;
+  private accessToken: string | null = null;
+  /** False while storage refuses writes, when the copy there is outdated. */
+  private persisted = true;
+  private refreshing: Promise<void> | null = null;
+  private readonly listeners = new Set<() => void>();
+
+  /** Without a storage key the session lives in memory and ends when the page is closed. */
+  constructor(private readonly storageKey: string | null) {
+    this.record = this.readStored();
+  }
+
+  getAccount = (): UserAccountEntity | null => this.record?.account ?? null;
+
+  subscribe = (listener: () => void): (() => void) => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== this.storageKey && event.key !== null) return;
+      this.record = this.readStored();
+      this.accessToken = null;
+      listener();
+    };
+    this.listeners.add(listener);
+    if (this.storageKey) window.addEventListener('storage', onStorage);
+    return () => {
+      this.listeners.delete(listener);
+      if (this.storageKey) window.removeEventListener('storage', onStorage);
+    };
+  };
+
+  requestLoginOtp(phone: string): Promise<OtpChallenge> {
+    return toChallenge(
+      phone,
+      callApi('/auth/login', { method: 'POST', body: { phone, device_id: DEVICE_ID } })
+    );
+  }
+
+  requestRegisterOtp(params: RegistrationParams): Promise<OtpChallenge> {
+    const employee = params.isEmployeeApplication;
+    return toChallenge(
+      params.phone,
+      callApi('/auth/register', {
+        method: 'POST',
+        body: {
+          phone: params.phone,
+          device_id: DEVICE_ID,
+          password: params.password,
+          full_name: params.fullName,
+          account_type: employee ? 'employee' : 'citizen',
+          is_synthetic: params.isSynthetic,
+          ...(employee && {
+            organization_id: params.organizationId,
+            organization_name: params.organizationName,
+            region_id: params.regionId,
+            department: params.department,
+            verification_reference: params.verificationReference || null,
+          }),
+        },
+      })
+    );
+  }
+
+  async verifyOtp(challengeId: string, code: string): Promise<OtpResult> {
+    const response = await callApi<SessionResponse | MfaRequiredResponse>('/auth/verify-phone', {
+      method: 'POST',
+      body: { challenge_id: challengeId, code, device_id: DEVICE_ID },
+    });
+    if ('mfa_required' in response) {
+      return {
+        kind: 'mfa',
+        token: response.mfa_challenge_token,
+        setupRequired: response.mfa_setup_required,
+      };
+    }
+    return { kind: 'signedIn', account: this.accept(response) };
+  }
+
+  /** Returns the secret the user adds to an authenticator app. */
+  async enrollMfa(token: string): Promise<string> {
+    const { secret } = await callApi<{ secret: string }>('/auth/mfa/enroll', {
+      method: 'POST',
+      body: { challenge_token: token },
+    });
+    return secret;
+  }
+
+  async verifyMfa(token: string, code: string): Promise<UserAccountEntity> {
+    return this.accept(
+      await callApi<SessionResponse>('/auth/mfa/verify', {
+        method: 'POST',
+        body: { challenge_token: token, code, device_id: DEVICE_ID },
+      })
+    );
+  }
+
+  /** Calls the API as the signed-in user, renewing the short-lived access token when needed. */
+  async request<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+    if (!this.accessToken) await this.refresh();
+    try {
+      return await callApi<T>(path, { ...init, token: this.accessToken });
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.status !== 401) throw err;
+      await this.refresh();
+      return callApi<T>(path, { ...init, token: this.accessToken });
+    }
+  }
+
+  /** Confirms the session with the server and picks up role changes. Rejects if it has ended. */
+  refresh(): Promise<void> {
+    this.refreshing ??= this.withCrossTabLock(() => this.rotateToken()).finally(() => {
+      this.refreshing = null;
+    });
+    return this.refreshing;
+  }
+
+  async updateFullName(fullName: string): Promise<void> {
+    const user = await this.request<ServerUser>('/users/me', {
+      method: 'PATCH',
+      body: { full_name: fullName },
+    });
+    if (this.record) this.setRecord({ ...this.record, account: toAccount(user) });
+  }
+
+  async deleteAccount(): Promise<void> {
+    await this.request('/users/me', { method: 'DELETE' });
+    this.clear();
+  }
+
+  /** Signs out on this device at once, then asks the server to revoke the session if it is reachable. */
+  async signOut(): Promise<void> {
+    const { record, accessToken } = this;
+    if (!record) return;
+    this.clear();
+    const revoke = (token: string) => callApi('/auth/logout', { method: 'POST', token });
+    try {
+      if (accessToken) {
+        try {
+          await revoke(accessToken);
+          return;
+        } catch (err) {
+          if (!(err instanceof ApiError) || err.status !== 401) throw err;
+        }
+      }
+      const renewed = await callApi<SessionResponse>('/auth/refresh', {
+        method: 'POST',
+        body: { refresh_token: record.refreshToken },
+      });
+      await revoke(renewed.access_token);
+    } catch {
+      // Unreachable or already ended; the server expires the session on its own.
+    }
+  }
+
+  private async rotateToken(): Promise<void> {
+    if (this.storageKey && this.persisted) this.record = this.readStored();
+    const current = this.record;
+    if (!current) throw new ApiError(401, 'signed_out', '');
+    try {
+      const response = await callApi<SessionResponse>('/auth/refresh', {
+        method: 'POST',
+        body: { refresh_token: current.refreshToken },
+      });
+      // Signed out while waiting: do not bring the session back.
+      if (this.record !== current) throw new ApiError(401, 'signed_out', '');
+      this.accept(response);
+    } catch (err) {
+      const rejected = err instanceof ApiError && [401, 403, 422].includes(err.status);
+      if (rejected && this.record === current) {
+        this.clear();
+        this.onExpired?.();
+      }
+      throw err;
+    }
+  }
+
+  private withCrossTabLock(run: () => Promise<void>): Promise<void> {
+    // Web Locks exist only on secure origins.
+    if (!this.storageKey || typeof navigator === 'undefined' || !navigator.locks) return run();
+    return navigator.locks.request(this.storageKey, run) as Promise<void>;
+  }
+
+  private accept(response: SessionResponse): UserAccountEntity {
+    const account = toAccount(response.user);
+    this.accessToken = response.access_token;
+    this.setRecord({ refreshToken: response.refresh_token, account });
+    return account;
+  }
+
+  private clear(): void {
+    this.accessToken = null;
+    this.setRecord(null);
+  }
+
+  private setRecord(record: SessionRecord | null): void {
+    this.record = record;
+    if (this.storageKey) {
+      try {
+        if (record) localStorage.setItem(this.storageKey, JSON.stringify(record));
+        else localStorage.removeItem(this.storageKey);
+        this.persisted = true;
+      } catch {
+        // The session continues in memory until the page is closed.
+        this.persisted = false;
+      }
+    }
+    this.listeners.forEach((listener) => listener());
+  }
+
+  private readStored(): SessionRecord | null {
+    if (!this.storageKey) return null;
+    try {
+      const parsed = JSON.parse(localStorage.getItem(this.storageKey) ?? 'null') as SessionRecord | null;
+      return parsed?.refreshToken && parsed.account?.id ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+export const userSession = new AuthSession(USER_SESSION_KEY);
+
+/** The admin panel signs in separately and is never remembered across page loads. */
+export const adminSession = new AuthSession(null);

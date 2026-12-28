@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   AppLocale,
   ApprovedRouteEntity,
@@ -12,22 +12,17 @@ import {
   InspectionEntity,
   NotificationEntity,
   ObjectAttachmentEntity,
-  OtpChallenge,
   RegionEntity,
   SyncOperationEntity,
   UserAccountEntity,
+  isAccountAdmin,
   isAccountEmployee,
   isNotificationVisibleTo,
 } from '../types/gis';
 import { toGisRegistryItem } from '../core/geoUtils';
-import {
-  NonAdminSessionSnapshot,
-  captureNonAdminSession,
-  restoreNonAdminPreferences,
-  sanitizePreferencesForStorage,
-  verifyAdminCredentials,
-} from '../core/adminSession';
-import { L10n } from '../core/localization';
+import { adminSession, userSession } from '../core/authSession';
+import { ApiError } from '../core/apiClient';
+import { L10n, apiErrorText } from '../core/localization';
 import { OfflineAreaRecord, OfflineTileEstimator } from '../core/offlineMapManager';
 import { Repository, StoreSnapshot, findObjectWithQueuedEdits, loadStore, saveStore } from '../data/repository';
 
@@ -47,16 +42,12 @@ export interface MainUiState {
   leaseRemainingMinutes: number;
   syncing: boolean;
   message: string | null;
-  authChallenge: OtpChallenge | null;
-  authBusy: boolean;
-  authError: string | null;
 }
 
 interface AppContextValue {
   state: MainUiState;
   regions: RegionEntity[];
   categories: CategoryEntity[];
-  accounts: UserAccountEntity[];
   allObjects: InfrastructureObjectEntity[];
   publicObjects: InfrastructureObjectEntity[];
   mapMarkers: GisRegistryItem[];
@@ -77,18 +68,8 @@ interface AppContextValue {
   renewLease: () => void;
   expireLeaseForTesting: () => void;
 
-  requestLoginOtp: (phone: string) => void;
-  requestRegisterOtp: (params: {
-    phone: string;
-    fullName: string;
-    isEmployeeApplication: boolean;
-    organizationId: string | null;
-    regionId: string | null;
-    department: string | null;
-    verificationReference: string | null;
-  }) => void;
-  verifyOtp: (code: string, onVerified: (acc: UserAccountEntity) => void) => void;
-  cancelAuthChallenge: () => void;
+  /** Obtains the operational grant an employee needs right after signing in. */
+  completeSignIn: () => Promise<void>;
   updateProfileName: (newName: string) => void;
   logout: (onDone: () => void) => void;
   deleteAccount: (onDone: () => void) => void;
@@ -168,46 +149,28 @@ interface AppContextValue {
   toggleOfflineAreaPauseResume: (areaId: number) => void;
   deleteOfflineArea: (areaId: number, onDeleted: () => void) => void;
 
-  loginAdminPanel: (username: string, password: string) => { ok: true } | { ok: false; error: string };
   lockAdminPanel: () => void;
-  verifyEmployeeApplication: (accountId: string, approve: boolean, role?: string) => void;
   updateCitizenReportStatus: (reportId: string, status: string, resolution?: string | null) => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [store, setStore] = useState<StoreSnapshot>(() => {
-    const loaded = loadStore();
-    const sanitizedPrefs = sanitizePreferencesForStorage(loaded.preferences, null);
-    if (sanitizedPrefs !== loaded.preferences) {
-      const cleaned = { ...loaded, preferences: sanitizedPrefs };
-      saveStore(cleaned);
-      return cleaned;
-    }
-    return loaded;
-  });
+  const [store, setStore] = useState<StoreSnapshot>(loadStore);
+  const userAccount = useSyncExternalStore(userSession.subscribe, userSession.getAccount);
+  const adminAccount = useSyncExternalStore(adminSession.subscribe, adminSession.getAccount);
+  const adminUnlocked = isAccountAdmin(adminAccount);
+  const account = adminUnlocked ? adminAccount : userAccount;
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [isNetworkConnected, setIsNetworkConnected] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [syncing, setSyncing] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [authChallenge, setAuthChallenge] = useState<OtpChallenge | null>(null);
-  const [authBusy, setAuthBusy] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
   const [creatingOfflineArea, setCreatingOfflineArea] = useState(false);
-  const [adminUnlocked, setAdminUnlocked] = useState(false);
-  const prevNonAdminSessionRef = useRef<NonAdminSessionSnapshot | null>(null);
 
   const persistStoreSafely = useCallback((snapshot: StoreSnapshot): boolean => {
-    const saved = saveStore({
-      ...snapshot,
-      preferences: sanitizePreferencesForStorage(
-        snapshot.preferences,
-        prevNonAdminSessionRef.current
-      ),
-    });
+    const saved = saveStore(snapshot);
     if (!saved) {
       // Deferred: this can run inside a state updater, and must win over the caller's success toast.
       queueMicrotask(() =>
@@ -227,6 +190,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     },
     [persistStoreSafely]
   );
+
+  const storeRef = useRef(store);
+  useEffect(() => {
+    storeRef.current = store;
+  }, [store]);
 
   // Sync dark theme class & html lang attribute
   useEffect(() => {
@@ -257,13 +225,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, []);
 
-  const account = useMemo(
-    () => store.accounts.find((a) => a.id === store.preferences.activeAccountId) ?? null,
-    [store.accounts, store.preferences.activeAccountId]
-  );
+  useEffect(() => {
+    const onExpired = () => setMessage(L10n.text(store.preferences.locale, 'sessionEndedMsg'));
+    userSession.onExpired = onExpired;
+    adminSession.onExpired = onExpired;
+  }, [store.preferences.locale]);
+
+  // The remembered account is only a cache for offline use: confirm it, and its role, when online.
+  useEffect(() => {
+    if (!isNetworkConnected || !userSession.getAccount()) return;
+    // Unreachable keeps the cached account; a rejected session reports itself through onExpired.
+    userSession.refresh().catch(() => undefined);
+  }, [isNetworkConnected]);
+
+  useEffect(() => {
+    if (userAccount) updateStore((prev) => Repository.adoptLocalRecords(prev, userAccount));
+  }, [userAccount, updateStore]);
 
   const isEmployee = isAccountEmployee(account);
-  const isLeaseValid = isEmployee && store.preferences.leaseExpiresAtMs > nowMs;
+  // The admin panel works online only, where the server checks every request itself.
+  const isLeaseValid = isEmployee && (adminUnlocked || store.preferences.leaseExpiresAtMs > nowMs);
   const leaseRemainingMinutes = !isLeaseValid
     ? 0
     : Math.max(1, Math.floor((store.preferences.leaseExpiresAtMs - nowMs) / 60_000));
@@ -286,9 +267,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       leaseRemainingMinutes,
       syncing,
       message,
-      authChallenge,
-      authBusy,
-      authError,
     }),
     [
       store.preferences,
@@ -301,9 +279,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       leaseRemainingMinutes,
       syncing,
       message,
-      authChallenge,
-      authBusy,
-      authError,
     ]
   );
 
@@ -431,21 +406,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [updateStore]
   );
 
-  const renewLease = useCallback(() => {
-    if (!isEmployee) return;
+  /** Asks the server for an operational grant; its lifetime is measured on this device's clock. */
+  const fetchLeaseExpiry = useCallback(async (): Promise<number> => {
+    const grant = await userSession.request<{ server_time: string; expires_at: string }>(
+      '/sync/grant',
+      { method: 'POST' }
+    );
+    return Date.now() + Date.parse(grant.expires_at) - Date.parse(grant.server_time);
+  }, []);
+
+  const requestLease = useCallback(async () => {
+    const leaseExpiresAtMs = await fetchLeaseExpiry();
     const now = Date.now();
     updateStore((prev) => ({
       ...prev,
-      preferences: {
-        ...prev.preferences,
-        offlineMode: false,
-        leaseExpiresAtMs: now + 8 * 3600_000,
-        lastSyncAtMs: now,
-      },
+      preferences: { ...prev.preferences, leaseExpiresAtMs, lastSyncAtMs: now },
     }));
     setNowMs(now);
-    setMessage('8 soatlik operativ ruxsat yangilandi.');
-  }, [isEmployee, updateStore]);
+  }, [fetchLeaseExpiry, updateStore]);
+
+  const showApiError = useCallback(
+    (err: unknown) => {
+      // The session has already reported its own end.
+      if (err instanceof ApiError && err.status === 401) return;
+      setMessage(apiErrorText(store.preferences.locale, err));
+    },
+    [store.preferences.locale]
+  );
+
+  const renewLease = useCallback(async () => {
+    if (!isEmployee) return;
+    try {
+      await requestLease();
+      setOfflineMode(false);
+      setMessage(L10n.text(store.preferences.locale, 'leaseRenewedMsg'));
+    } catch (err) {
+      showApiError(err);
+    }
+  }, [isEmployee, requestLease, setOfflineMode, showApiError, store.preferences.locale]);
 
   const expireLeaseForTesting = useCallback(() => {
     const now = Date.now();
@@ -456,116 +454,60 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setNowMs(now);
   }, [updateStore]);
 
-  const requestLoginOtp = useCallback(
-    (phone: string) => {
-      setAuthBusy(true);
-      setAuthError(null);
-      const res = Repository.requestLoginOtp(store, phone);
-      setAuthBusy(false);
-      if (res.ok) {
-        setAuthChallenge(res.challenge);
-      } else {
-        setAuthError(res.error);
-      }
-    },
-    [store]
-  );
-
-  const requestRegisterOtp = useCallback(
-    (params: {
-      phone: string;
-      fullName: string;
-      isEmployeeApplication: boolean;
-      organizationId: string | null;
-      regionId: string | null;
-      department: string | null;
-      verificationReference: string | null;
-    }) => {
-      setAuthBusy(true);
-      setAuthError(null);
-      const res = Repository.requestRegisterOtp(store, params);
-      setAuthBusy(false);
-      if (res.ok) {
-        setAuthChallenge(res.challenge);
-      } else {
-        setAuthError(res.error);
-      }
-    },
-    [store]
-  );
-
-  const verifyOtp = useCallback(
-    (code: string, onVerified: (acc: UserAccountEntity) => void) => {
-      if (!authChallenge) return;
-      setAuthBusy(true);
-      setAuthError(null);
-      const res = Repository.verifyOtp(store, authChallenge, code);
-      setAuthBusy(false);
-      if (res.ok) {
-        persistStoreSafely(res.next);
-        setStore(res.next);
-        setNowMs(Date.now());
-        setAuthChallenge(null);
-        setAuthError(null);
-        onVerified(res.account);
-      } else {
-        setAuthError(res.error);
-      }
-    },
-    [authChallenge, persistStoreSafely, store]
-  );
-
-  const cancelAuthChallenge = useCallback(() => {
-    setAuthChallenge(null);
-    setAuthError(null);
-  }, []);
+  const completeSignIn = useCallback(async () => {
+    if (!isAccountEmployee(userSession.getAccount())) return;
+    try {
+      await requestLease();
+    } catch (err) {
+      showApiError(err);
+    }
+  }, [requestLease, showApiError]);
 
   const updateProfileName = useCallback(
-    (newName: string) => {
-      if (!account) return;
-      const trimmed = newName.trim();
-      updateStore((prev) => ({
-        ...prev,
-        accounts: prev.accounts.map((a) =>
-          a.id === account.id ? { ...a, fullName: trimmed } : a
-        ),
-      }));
-      setMessage('Profil yangilandi.');
+    async (newName: string) => {
+      try {
+        await userSession.updateFullName(newName.trim());
+        setMessage(L10n.text(store.preferences.locale, 'profileUpdatedMsg'));
+      } catch (err) {
+        showApiError(err);
+      }
     },
-    [account, updateStore]
+    [showApiError, store.preferences.locale]
   );
+
+  const dropLease = useCallback(() => {
+    updateStore((prev) => ({
+      ...prev,
+      preferences: { ...prev.preferences, leaseExpiresAtMs: 0 },
+    }));
+  }, [updateStore]);
 
   const logout = useCallback(
     (onDone: () => void) => {
-      setAdminUnlocked(false);
-      updateStore((prev) => ({
-        ...prev,
-        preferences: {
-          ...prev.preferences,
-          activeAccountId: null,
-          leaseExpiresAtMs: 0,
-        },
-      }));
+      void userSession.signOut();
+      dropLease();
       onDone();
     },
-    [updateStore]
+    [dropLease]
   );
 
   const deleteAccount = useCallback(
-    (onDone: () => void) => {
-      if (!account) return;
+    async (onDone: () => void) => {
+      const accountId = userSession.getAccount()?.id;
+      try {
+        await userSession.deleteAccount();
+      } catch (err) {
+        showApiError(err);
+        return;
+      }
       updateStore((prev) => ({
         ...prev,
-        accounts: prev.accounts.filter((a) => a.id !== account.id),
-        preferences: {
-          ...prev.preferences,
-          activeAccountId: null,
-          leaseExpiresAtMs: 0,
-        },
+        accounts: prev.accounts.filter((a) => a.id !== accountId),
+        preferences: { ...prev.preferences, leaseExpiresAtMs: 0 },
       }));
       onDone();
     },
-    [account, updateStore]
+    [showApiError, updateStore]
   );
 
   const getDraft = useCallback(
@@ -745,14 +687,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [updateStore]
   );
 
-  const synchronize = useCallback(() => {
+  const synchronize = useCallback(async () => {
     if (syncing) return;
     if (!isNetworkConnected) {
       setMessage(L10n.text(store.preferences.locale, 'waitingForNetworkHint'));
       return;
     }
     setSyncing(true);
-    const { next, result } = Repository.synchronizeQueue(store, account, true);
+    let leaseExpiresAtMs: number | null = null;
+    if (isAccountEmployee(userAccount)) {
+      try {
+        leaseExpiresAtMs = await fetchLeaseExpiry();
+      } catch (err) {
+        showApiError(err);
+        setSyncing(false);
+        return;
+      }
+    }
+    // The user may have saved something while the server was answering.
+    const latest = storeRef.current;
+    const { next, result } = Repository.synchronizeQueue(
+      leaseExpiresAtMs === null
+        ? latest
+        : { ...latest, preferences: { ...latest.preferences, leaseExpiresAtMs } },
+      account,
+      true
+    );
     persistStoreSafely(next);
     setStore(next);
     setNowMs(Date.now());
@@ -760,7 +720,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const totalSynced = result.pushedReports + result.pushedInfrastructure;
     const conflictLabel = L10n.pick(store.preferences.locale, 'Konfliktlar', 'Конфликты', 'Conflicts');
     setMessage(`${L10n.text(store.preferences.locale, 'sync')}: ${totalSynced} · ${conflictLabel}: ${result.conflicts}`);
-  }, [account, isNetworkConnected, persistStoreSafely, store, syncing]);
+  }, [
+    account,
+    fetchLeaseExpiry,
+    isNetworkConnected,
+    persistStoreSafely,
+    showApiError,
+    store.preferences.locale,
+    syncing,
+    userAccount,
+  ]);
 
   const simulateConflict = useCallback(
     (objectId: string) => {
@@ -885,53 +854,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [updateStore]
   );
 
-  const loginAdminPanel = useCallback(
-    (username: string, password: string): { ok: true } | { ok: false; error: string } => {
-      if (!verifyAdminCredentials(username, password)) {
-        return {
-          ok: false,
-          error: L10n.text(store.preferences.locale, 'adminInvalidCredentials'),
-        };
-      }
-      prevNonAdminSessionRef.current = captureNonAdminSession(store.preferences);
-      const res = Repository.loginAsAdminInspector(store);
-      persistStoreSafely(res.next);
-      setStore(res.next);
-      setNowMs(Date.now());
-      setAdminUnlocked(true);
-      setMessage(L10n.text(store.preferences.locale, 'adminPanel'));
-      return { ok: true };
-    },
-    [persistStoreSafely, store]
-  );
-
   const lockAdminPanel = useCallback(() => {
-    const previousSession = prevNonAdminSessionRef.current;
-    prevNonAdminSessionRef.current = null;
-    setAdminUnlocked(false);
-    setStore((prev) => {
-      const next: StoreSnapshot = {
-        ...prev,
-        preferences: restoreNonAdminPreferences(prev.preferences, previousSession),
-      };
-      saveStore(next);
-      return next;
-    });
+    void adminSession.signOut();
     setMessage(L10n.text(store.preferences.locale, 'adminClosedMsg'));
   }, [store.preferences.locale]);
-
-  const verifyEmployeeApplication = useCallback(
-    (accountId: string, approve: boolean, role = 'verified_employee') => {
-      updateStore((prev) => Repository.updateAccountVerification(prev, accountId, approve, role));
-      setMessage(
-        L10n.text(
-          store.preferences.locale,
-          approve ? 'adminApproveEmployee' : 'adminRejectEmployee'
-        )
-      );
-    },
-    [store.preferences.locale, updateStore]
-  );
 
   const updateCitizenReportStatus = useCallback(
     (reportId: string, status: string, resolution: string | null = null) => {
@@ -947,7 +873,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     state,
     regions: store.regions,
     categories: store.categories,
-    accounts: store.accounts,
     allObjects: store.infrastructure,
     publicObjects,
     mapMarkers,
@@ -966,10 +891,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setOfflineMode,
     renewLease,
     expireLeaseForTesting,
-    requestLoginOtp,
-    requestRegisterOtp,
-    verifyOtp,
-    cancelAuthChallenge,
+    completeSignIn,
     updateProfileName,
     logout,
     deleteAccount,
@@ -996,9 +918,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     startOfflineAreaDownload,
     toggleOfflineAreaPauseResume,
     deleteOfflineArea,
-    loginAdminPanel,
     lockAdminPanel,
-    verifyEmployeeApplication,
     updateCitizenReportStatus,
   };
 

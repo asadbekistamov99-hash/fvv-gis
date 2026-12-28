@@ -11,16 +11,21 @@ O‘zbekiston uchun mustaqil ishlab chiqilgan **React + TypeScript + Vite + Tail
 - **Saqlash va offline-first**: Brauzer `localStorage` (`fvv_gis_db_v1`) — 14 hudud, 16 kategoriya, 30 ta sintetik obyekt, tekshiruvlar, marshrutlar, murojaatlar, bildirishnomalar, qoralamalar, offline hududlar, 8 soatlik xodim operativ ruxsati va 409 konflikt yechimi bilan navbat.
 - **Geolokatsiya**: Brauzer Geolocation API (GPS topilmasa soxta nuqta qo‘yilmaydi, foydalanuvchiga xabar beriladi).
 
-## Demo hisoblar (OTP: `123456`)
+## Kirish
 
-| Rol | Telefon | Imkoniyatlar |
-| --- | --- | --- |
-| Fuqaro | `+998900000001` | Ommaviy xarita, murojaat yuborish va kuzatish |
-| Xodim (ariza) | `+998900000002` | Kutilayotgan ariza holati (`pending_employee`) |
-| Tekshirilgan xodim | `+998900000011` | Reyestr, 6 bosqichli obyekt qo‘shish, pasport, sinxronlash |
-| Inspektor | `+998900000013` / `+998900000021` | Dala tekshiruvlari va ma’lumotlar nazorati |
-| Hudud rahbari | `+998900000031` | Obyekt va operativ marshrutlarni tasdiqlash |
-| Tizim administratori | `+998900000099` | To‘liq boshqaruv va tasdiqlash oqimlari |
+Kirish va rollar backend orqali ishlaydi (pastdagi [Backend](#backend-servicesapi) bo‘limiga qarang). Server bo‘lmasa ommaviy xarita ochiladi, lekin tizimga kirib bo‘lmaydi.
+
+- Telefon raqami → SMS kod. Development serverda kod ekranda ko‘rsatiladi.
+- Administratorlar qo‘shimcha ravishda autentifikator ilovasidagi kodni kiritadi (birinchi kirishda sozlanadi). Admin paneli: `Ctrl+Shift+S`; uning sessiyasi sahifa yangilansa tugaydi.
+- Xodimning operativ ruxsatini (odatda 8 soat) server beradi.
+
+| Demo rol (faqat development server) | Telefon |
+| --- | --- |
+| Fuqaro | `+998900000001` |
+| Tekshirilgan xodim | `+998900000011`, `…012`, `…013` |
+| Ma’lumot tekshiruvchisi | `+998900000021` |
+| Hudud rahbari | `+998900000031` |
+| Tizim administratori | `+998900000099` |
 
 ## Yig‘ish va ishga tushirish
 
@@ -36,7 +41,7 @@ npm test          # Birlik testlari
 
 FastAPI + PostgreSQL/PostGIS API: telefon/OTP va MFA bilan kirish, serverda tekshiriladigan rollar, tasdiqlash jarayoni, audit, sinxronlash va fayl karantini.
 
-> **Veb-ilova hali bu APIga ulanmagan** — u ma’lumotni brauzer `localStorage`ida saqlaydi va yuqoridagi demo OTP bilan ishlaydi.
+> **Hozircha faqat kirish, rollar, profil va xodim arizalari serverda.** Obyektlar, murojaatlar, tekshiruvlar, marshrutlar va bildirishnomalar hali brauzer `localStorage`ida saqlanadi, ularga nisbatan server ruxsatlari ishlamaydi.
 
 Docker, Python 3.12+ va `uv` kerak:
 
@@ -46,8 +51,9 @@ scripts/compose up -d db redis
 scripts/dev-api                     # migratsiya, demo ma’lumot, DB rollari va API (:8000)
 ```
 
+- Veb-ilova: boshqa terminalda `npm run dev`; `/api` so‘rovlari `:8000` ga uzatiladi (`API_PROXY_TARGET` bilan o‘zgaradi)
+- Alohida domen yoki Android uchun build oldidan `VITE_API_URL`ni bering va shu manzilni serverda `CORS_ORIGINS`ga qo‘shing (Android: `https://appassets.androidplatform.net`)
 - API hujjatlari: `http://localhost:8000/docs`
-- API demo hisoblari: `+998900000001`, `…011`–`…013`, `…021`, `…031`, `…099`. OTP har safar yangi yaratiladi va faqat development javobida `dev_otp` sifatida qaytadi.
 - Konteynerda API va veb-ilova: `scripts/dev-api` bir marta ishlagandan so‘ng uni to‘xtating (Ctrl+C), keyin `scripts/compose --profile gateway up -d --build` → `http://localhost:8080`
 - Testlar (PostGIS kerak): `cd services/api && uv run --env-file ../../.env pytest -q`; skriptlar: `python scripts/test_operations.py`
 

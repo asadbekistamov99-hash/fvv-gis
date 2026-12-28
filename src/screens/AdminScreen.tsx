@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -13,12 +13,21 @@ import {
   XCircle,
 } from 'lucide-react';
 import { localizedCategoryName, localizedRegionName } from '../core/geoUtils';
-import { L10n } from '../core/localization';
+import { adminSession } from '../core/authSession';
+import { L10n, apiErrorText } from '../core/localization';
+import {
+  AdminUserEntry,
+  approveEmployee,
+  changeEmployeeRole,
+  loadAdminUsers,
+  rejectEmployee,
+} from '../data/adminUsersApi';
 import { useApp } from '../context/AppContext';
 import { AppRoute } from '../types/gis';
 import { BrandLogo } from '../components/BrandLogo';
 import {
   EmptyPanel,
+  ErrorPanel,
   SectionCard,
   StatusPill,
   SyntheticBadge,
@@ -50,7 +59,6 @@ export const AdminScreen: React.FC<{
 }> = ({ onCloseAdmin }) => {
   const {
     state,
-    accounts,
     regions,
     categories,
     allObjects,
@@ -59,8 +67,8 @@ export const AdminScreen: React.FC<{
     syncQueue,
     adminUnlocked,
     reviewObject,
-    verifyEmployeeApplication,
     updateCitizenReportStatus,
+    showMessage,
     approveRoute,
     withdrawRoute,
   } = useApp();
@@ -68,6 +76,10 @@ export const AdminScreen: React.FC<{
 
   const [tab, setTab] = useState<AdminTab>('objects');
   const [subView, setSubView] = useState<AdminSubView>({ kind: 'dashboard' });
+  const [users, setUsers] = useState<AdminUserEntry[]>([]);
+  const [usersError, setUsersError] = useState<string | null>(null);
+  const [usersBusy, setUsersBusy] = useState(false);
+  const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
   const [selectedRoles, setSelectedRoles] = useState<Record<string, string>>({});
   const [resolutionDrafts, setResolutionDrafts] = useState<Record<string, string>>({});
 
@@ -85,10 +97,33 @@ export const AdminScreen: React.FC<{
     [allObjects]
   );
 
-  const pendingAccounts = useMemo(
-    () => accounts.filter((a) => a.employeeStatus === 'pending_verification'),
-    [accounts]
-  );
+  const loadUsers = useCallback(async () => {
+    setUsersError(null);
+    try {
+      setUsers(await loadAdminUsers(adminSession));
+    } catch (err) {
+      setUsersError(apiErrorText(locale, err));
+    }
+  }, [locale]);
+
+  useEffect(() => {
+    if (adminUnlocked) void loadUsers();
+  }, [adminUnlocked, loadUsers]);
+
+  const decideOnUser = async (decision: Promise<unknown>, doneLabelKey: string) => {
+    setUsersBusy(true);
+    try {
+      await decision;
+      showMessage(L10n.text(locale, doneLabelKey));
+      await loadUsers();
+    } catch (err) {
+      showMessage(apiErrorText(locale, err));
+    } finally {
+      setUsersBusy(false);
+    }
+  };
+
+  const pendingAccounts = useMemo(() => users.filter((u) => u.application), [users]);
 
   const pendingSyncCount = useMemo(
     () => syncQueue.filter((op) => op.status !== 'settled').length,
@@ -137,7 +172,7 @@ export const AdminScreen: React.FC<{
               </span>
             </div>
             <p className="text-[11px] text-[var(--ink-muted)] truncate">
-              {state.account?.fullName ?? 'Inspektor (Admin)'} · {state.account?.role ?? 'super_administrator'}
+              {state.account?.fullName} · {state.account?.role}
             </p>
           </div>
         </div>
@@ -278,7 +313,7 @@ export const AdminScreen: React.FC<{
                 <div className="rounded-2xl bg-[var(--surface)] border border-[var(--outline)]/45 p-3.5">
                   <p className="text-xs text-[var(--ink-muted)]">{L10n.text(locale, 'adminPendingUsers')}</p>
                   <p className="font-display text-2xl font-extrabold text-[var(--ink)] tabular-nums mt-0.5">
-                    {accounts.length}
+                    {users.length}
                   </p>
                   <p className="text-[11px] text-[var(--tertiary)] font-bold">
                     Pending: {pendingAccounts.length}
@@ -397,7 +432,12 @@ export const AdminScreen: React.FC<{
               {/* Tab 2: Users & Employee Applications */}
               {tab === 'users' && (
                 <div className="space-y-3">
-                  {accounts.map((acc) => {
+                  {usersError && (
+                    <ErrorPanel locale={locale} message={usersError} onRetry={() => void loadUsers()} />
+                  )}
+                  {users.map(({ account: acc, application, scope }) => {
+                    const canChangeRole = scope !== null && acc.id !== state.account?.id;
+                    const note = decisionNotes[acc.id] ?? application?.reference ?? '';
                     const roleVal =
                       selectedRoles[acc.id] ??
                       (acc.role === 'citizen' || acc.role === 'pending_employee'
@@ -414,7 +454,9 @@ export const AdminScreen: React.FC<{
                               <span className="text-xs font-mono text-[var(--ink-muted)]">{acc.phone}</span>
                             </div>
                             <p className="text-xs text-[var(--ink-muted)]">
-                              {acc.role} {acc.department ? `· ${acc.department}` : ''}
+                              {[acc.role, application?.organizationName, acc.department]
+                                .filter(Boolean)
+                                .join(' · ')}
                             </p>
                             <div className="flex flex-wrap gap-1.5 pt-0.5">
                               {acc.employeeStatus && acc.employeeStatus !== 'none' && (
@@ -424,38 +466,84 @@ export const AdminScreen: React.FC<{
                             </div>
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-2 shrink-0">
-                            <select
-                              value={roleVal}
-                              aria-label={`${acc.fullName} role`}
-                              onChange={(e) =>
-                                setSelectedRoles((prev) => ({ ...prev, [acc.id]: e.target.value }))
-                              }
-                              className="h-9 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink)]"
-                            >
-                              {EMPLOYEE_ROLE_OPTIONS.map((r) => (
-                                <option key={r} value={r}>
-                                  {r}
-                                </option>
-                              ))}
-                            </select>
-                            <button
-                              type="button"
-                              onClick={() => verifyEmployeeApplication(acc.id, true, roleVal)}
-                              className="px-3 py-2 rounded-xl bg-[#4CAF50] text-white text-xs font-bold cursor-pointer"
-                            >
-                              {L10n.text(locale, 'adminApproveEmployee')}
-                            </button>
-                            {acc.employeeStatus === 'pending_verification' && (
-                              <button
-                                type="button"
-                                onClick={() => verifyEmployeeApplication(acc.id, false)}
-                                className="px-3 py-2 rounded-xl bg-[var(--error)] text-white text-xs font-bold cursor-pointer"
+                          {(application || canChangeRole) && (
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <select
+                                value={roleVal}
+                                aria-label={`${acc.fullName} role`}
+                                onChange={(e) =>
+                                  setSelectedRoles((prev) => ({ ...prev, [acc.id]: e.target.value }))
+                                }
+                                className="h-9 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink)]"
                               >
-                                {L10n.text(locale, 'adminRejectEmployee')}
-                              </button>
-                            )}
-                          </div>
+                                {EMPLOYEE_ROLE_OPTIONS.map((r) => (
+                                  <option key={r} value={r}>
+                                    {r}
+                                  </option>
+                                ))}
+                              </select>
+                              {application ? (
+                                <>
+                                  <input
+                                    type="text"
+                                    value={note}
+                                    onChange={(e) =>
+                                      setDecisionNotes((prev) => ({ ...prev, [acc.id]: e.target.value }))
+                                    }
+                                    placeholder={L10n.text(locale, 'adminDecisionNote')}
+                                    aria-label={L10n.text(locale, 'adminDecisionNote')}
+                                    data-testid={`admin_note_${acc.phone}`}
+                                    className="h-9 w-56 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink)]"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={usersBusy}
+                                    onClick={() =>
+                                      void decideOnUser(
+                                        approveEmployee(adminSession, application.id, roleVal, note.trim()),
+                                        'verified'
+                                      )
+                                    }
+                                    data-testid={`admin_approve_${acc.phone}`}
+                                    className="px-3 py-2 rounded-xl bg-[#4CAF50] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                                  >
+                                    {L10n.text(locale, 'adminApproveEmployee')}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={usersBusy}
+                                    onClick={() =>
+                                      void decideOnUser(
+                                        rejectEmployee(adminSession, application.id, note.trim()),
+                                        'rejected'
+                                      )
+                                    }
+                                    data-testid={`admin_reject_${acc.phone}`}
+                                    className="px-3 py-2 rounded-xl bg-[var(--error)] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                                  >
+                                    {L10n.text(locale, 'adminRejectEmployee')}
+                                  </button>
+                                </>
+                              ) : (
+                                scope && (
+                                  <button
+                                    type="button"
+                                    disabled={usersBusy || roleVal === acc.role}
+                                    onClick={() =>
+                                      void decideOnUser(
+                                        changeEmployeeRole(adminSession, acc.id, roleVal, scope),
+                                        'adminRoleChangedMsg'
+                                      )
+                                    }
+                                    data-testid={`admin_role_${acc.phone}`}
+                                    className="px-3 py-2 rounded-xl border border-[var(--outline)] text-[var(--ink)] text-xs font-bold cursor-pointer disabled:opacity-50"
+                                  >
+                                    {L10n.text(locale, 'adminChangeRole')}
+                                  </button>
+                                )
+                              )}
+                            </div>
+                          )}
                         </div>
                       </SectionCard>
                     );

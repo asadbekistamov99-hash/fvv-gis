@@ -13,7 +13,7 @@ import {
   Send,
   User,
 } from 'lucide-react';
-import { stripAdminRoutes } from './core/adminSession';
+import { stripAdminRoutes } from './core/adminRoutes';
 import { L10n } from './core/localization';
 import { getGoogleMapsApiKey } from './core/mapsConfig';
 import { useApp } from './context/AppContext';

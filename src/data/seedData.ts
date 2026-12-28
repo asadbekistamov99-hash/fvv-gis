@@ -62,11 +62,6 @@ export const SeedData = {
     { id: 'acc-admin', phone: '+998900000099', fullName: 'Demo administrator', role: 'system_administrator', employeeStatus: 'verified', organizationId: 'org-demo', regionId: 'UZ-TK', districtId: 'DEMO-UZ-TK', department: 'Tizim ma’muriyati', policyEpoch: 1, isSynthetic: true },
   ] as UserAccountEntity[],
 
-  demoOrganizations: [
-    { id: 'org-demo', label: 'SINTETIK DEMO — mustaqil GIS sinov jamoasi' },
-    { id: 'org-water', label: 'SINTETIK DEMO — Suv ta’minoti sinov bo‘limi' },
-  ],
-
   createDemoObjects(): InfrastructureObjectEntity[] {
     const statuses = [
       'working',

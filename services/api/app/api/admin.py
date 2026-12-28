@@ -180,7 +180,7 @@ def employees(db: Db, user: Actor):
     rows = db.scalars(query.order_by(User.created_at.desc())).all()
     items = []
     for row in rows:
-        item = {key: as_json(getattr(row, key)) for key in ("id", "phone", "full_name", "role", "employee_status", "region_id", "district_id", "organization_id", "is_active", "policy_epoch")}
+        item = {key: as_json(getattr(row, key)) for key in ("id", "phone", "full_name", "role", "employee_status", "region_id", "district_id", "organization_id", "is_active", "is_synthetic", "policy_epoch")}
         assignments = db.scalars(select(RoleAssignment).where(RoleAssignment.user_id == row.id)).all()
         visible = [assignment for assignment in assignments if manageable_assignment(db, user, assignment)]
         fields = ("id", "role_id", "region_id", "district_id", "organization_id", "max_sensitivity", "categories", "assigned_object_ids")
