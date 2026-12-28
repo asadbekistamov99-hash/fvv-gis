@@ -95,6 +95,16 @@ export function isAccountAdmin(acc: UserAccountEntity | null | undefined): boole
   return isAccountEmployee(acc) && Boolean(acc && ADMIN_ROLES.has(acc.role));
 }
 
+export function canAccountEditObjects(acc: UserAccountEntity | null | undefined): boolean {
+  return isAccountEmployee(acc) && acc?.role !== 'data_reviewer';
+}
+
+/** Registry edits wait for their author: another account on this device neither sees nor sends them. */
+export function isOwnOperation(op: SyncOperationEntity, account: UserAccountEntity | null): boolean {
+  if (op.entityType !== 'infrastructure') return true;
+  return isAccountEmployee(account) && (op.ownerId ?? account?.id) === account?.id;
+}
+
 export function canAccountReviewOrPublish(acc: UserAccountEntity | null | undefined): boolean {
   return isAccountEmployee(acc) && Boolean(acc && REVIEWER_ROLES.has(acc.role));
 }
@@ -120,8 +130,15 @@ export interface InfrastructureObjectEntity {
   accuracyM: number | null;
   updatedAt: string;
   isSynthetic: boolean;
-  isPublicProjected: boolean;
 }
+
+/** Emergency pins are kept on this device; the registry on the server does not hold them. */
+export function isLocalIncident(objectId: string): boolean {
+  return objectId.startsWith('emg-');
+}
+
+/** Lifecycles in which an object waits for a reviewer. */
+export const REVIEW_LIFECYCLES = new Set(['submitted', 'under_review', 'approved']);
 
 export interface InspectionEntity {
   id: string;
@@ -175,7 +192,14 @@ export interface SyncOperationEntity {
   objectName: string;
   expectedVersion: number | null;
   payloadJson: string;
+  /** 'conflict' covers every edit the server refused, not only version conflicts. */
   status: 'pending' | 'conflict' | 'settled';
+  /** Whose registry edit this is; null for edits queued before owners were recorded. */
+  ownerId?: string | null;
+  /** Sent at least once without an answer, so the server may already have applied it. */
+  attempted?: boolean;
+  /** The version to overwrite if the user keeps this edit after a version conflict. */
+  serverVersion?: number | null;
   errorMessage?: string | null;
   createdAt: string;
 }
@@ -287,7 +311,6 @@ export interface GisRegistryItem {
   accuracyM: number | null;
   updatedAt: string;
   isSynthetic: boolean;
-  isPublicProjected: boolean;
 }
 
 export interface MarkerCluster {
@@ -322,12 +345,6 @@ export interface EmergencySubmissionResult {
   code: string;
   entity: InfrastructureObjectEntity | null;
   queuedOffline: boolean;
-}
-
-export interface SyncFlushResult {
-  pushedReports: number;
-  pushedInfrastructure: number;
-  conflicts: number;
 }
 
 export type BaseMapType = 'standard' | 'satellite' | 'terrain';

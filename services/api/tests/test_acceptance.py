@@ -456,6 +456,21 @@ def test_sync_replay_is_idempotent_and_changed_payload_is_rejected(client, db):
     assert result["error"]["status_code"] == 409
 
 
+def test_duplicate_code_rejects_only_its_own_sync_operation(client, db):
+    organization = _organization(db)
+    user, author = _actor(db, organization=organization)
+    taken = _create(client, db, organization, author)
+    other = _payload(db, organization)
+    response = client.post("/api/v1/sync/batch", json={"policy_epoch": user.policy_epoch, "operations": [
+        {"operation_id": str(uuid4()), "action": "create", "data": {**other, "code": taken["code"]}},
+        {"operation_id": str(uuid4()), "action": "create", "data": other},
+        {"operation_id": str(uuid4()), "action": "update", "object_id": taken["id"],
+         "expected_version": taken["version"], "data": {"code": taken["code"], "name": "Same code, new name"}},
+    ]}, headers=author)
+    assert response.status_code == 200, response.text
+    assert [item["status"] for item in response.json()["results"]] == ["rejected", "success", "success"]
+
+
 def test_sync_conflict_preserves_accepted_edit_and_policy_change_requires_reset(client, db):
     from app.api.auth import issue_session
 

@@ -10,14 +10,16 @@ import {
   NotificationEntity,
   ObjectAttachmentEntity,
   RegionEntity,
-  SyncFlushResult,
   SyncOperationEntity,
   UserAccountEntity,
-  isAccountEmployee,
+  isLocalIncident,
   isNotificationVisibleTo,
+  isOwnOperation,
 } from '../types/gis';
 import { GeoUtils, representativePoint } from '../core/geoUtils';
 import { OfflineAreaRecord } from '../core/offlineMapManager';
+import { parsePassport } from '../core/passportFields';
+import { ObjectPayload, applyQueuedEdit } from './objectPayload';
 import { SeedData } from './seedData';
 
 const STORAGE_KEY = 'fvv_gis_db_v1';
@@ -28,13 +30,37 @@ export interface DraftRecord {
   updatedAtMs: number;
 }
 
+export interface ObjectEditParams {
+  existingId: string | null;
+  /** The version the user saw when they started editing; null for a new object. */
+  baseVersion: number | null;
+  code: string;
+  name: string;
+  description: string;
+  categoryId: string;
+  regionId: string;
+  geometryJson: string;
+  operationalStatus: string;
+  passportJson: string;
+  accuracyM: number | null;
+  attachments: { filename: string; uriString: string }[];
+}
+
 export interface StoreSnapshot {
   preferences: AppPreferences;
   regions: RegionEntity[];
   categories: CategoryEntity[];
   /** Owners of the records on this device; not a source of roles or permissions. */
   accounts: UserAccountEntity[];
+  /** Offline copy of the registry as `registryOwnerId` may see it; removed when they sign out. */
   infrastructure: InfrastructureObjectEntity[];
+  registryOwnerId: string | null;
+  /** Offline copy of what the server publishes to everyone. */
+  publicObjects: InfrastructureObjectEntity[];
+  /** Emergency pins, which are not sent to the server yet. */
+  incidents: InfrastructureObjectEntity[];
+  /** Server ids of objects created here, by the id they had before synchronizing. */
+  syncedIds: Record<string, string>;
   inspections: InspectionEntity[];
   reports: CitizenReportEntity[];
   routes: ApprovedRouteEntity[];
@@ -73,8 +99,12 @@ function createInitialStore(): StoreSnapshot {
     regions: SeedData.regions,
     categories: SeedData.categories,
     accounts: SeedData.demoAccounts,
-    infrastructure: SeedData.createDemoObjects(),
-    inspections: SeedData.createDemoInspections(),
+    infrastructure: [],
+    registryOwnerId: null,
+    publicObjects: SeedData.createDemoPublicObjects(),
+    incidents: [],
+    syncedIds: {},
+    inspections: [],
     reports: SeedData.createDemoReports(),
     routes: SeedData.createDemoRoutes(),
     syncQueue: [],
@@ -83,6 +113,84 @@ function createInitialStore(): StoreSnapshot {
     drafts: {},
     offlineAreas: [],
     nextOfflineAreaId: 1,
+  };
+}
+
+/** Passport keys of the old local registry differ from the server's, so they are kept as a note. */
+function legacyCreateOperation(id: string, fields: Record<string, unknown>, createdAt: string) {
+  const passport = Object.entries(parsePassport(String(fields.passport_json ?? '{}')))
+    .filter(([key, value]) => key !== 'schema_version' && value !== null)
+    .map(([key, value]) => `${key}: ${String(value)}`);
+  const payload: ObjectPayload = {
+    code: String(fields.code ?? ''),
+    name: String(fields.name ?? ''),
+    description: String(fields.description ?? ''),
+    category_id: String(fields.category_id ?? 'other'),
+    region_id: String(fields.region_id ?? 'UZ-TK'),
+    district_id: null,
+    geometry: JSON.parse(String(fields.geometry_json)),
+    operational_status: String(fields.operational_status ?? 'unknown'),
+    passport: passport.length > 0 ? { notes: passport.join('; ') } : {},
+    accuracy_m: typeof fields.accuracy_m === 'number' ? fields.accuracy_m : null,
+  };
+  const operation: SyncOperationEntity = {
+    operationId: makeUuid(),
+    entityType: 'infrastructure',
+    action: 'create',
+    objectId: id,
+    objectName: `${payload.code} · ${payload.name}`,
+    expectedVersion: null,
+    payloadJson: JSON.stringify(payload),
+    status: 'pending',
+    ownerId: null,
+    createdAt,
+  };
+  return operation;
+}
+
+/**
+ * The registry used to live only in this browser. Objects the user added there become queued
+ * creations for the server; the generated demo objects are replaced by the server's own.
+ */
+export function migrateLocalRegistry(old: Partial<StoreSnapshot>): Partial<StoreSnapshot> {
+  const objects = old.infrastructure ?? [];
+  const queue = old.syncQueue ?? [];
+  const creations = new Map<string, SyncOperationEntity>();
+  const add = (id: string, fields: Record<string, unknown>, createdAt: string) => {
+    if (!id.startsWith('obj-')) return;
+    try {
+      creations.set(id, legacyCreateOperation(id, fields, createdAt));
+    } catch {
+      // Unreadable geometry: there is nothing the server could accept.
+    }
+  };
+  for (const o of objects) {
+    const fields = {
+      code: o.code,
+      name: o.name,
+      description: o.description,
+      category_id: o.categoryId,
+      region_id: o.regionId,
+      geometry_json: o.geometryJson,
+      operational_status: o.operationalStatus,
+      passport_json: o.passportJson,
+      accuracy_m: o.accuracyM,
+    };
+    add(o.id, fields, o.updatedAt);
+  }
+  // A queued edit is newer than the stored object.
+  for (const op of queue) {
+    if (op.entityType === 'infrastructure' && op.objectId) {
+      add(op.objectId, parsePassport(op.payloadJson), op.createdAt);
+    }
+  }
+  return {
+    infrastructure: [],
+    incidents: objects.filter((o) => isLocalIncident(o.id)),
+    syncQueue: [
+      ...creations.values(),
+      ...queue.filter((op) => op.entityType !== 'infrastructure'),
+    ],
   };
 }
 
@@ -96,6 +204,7 @@ export function loadStore(): StoreSnapshot {
         return {
           ...defaults,
           ...parsed,
+          ...(parsed.publicObjects ? {} : migrateLocalRegistry(parsed)),
           preferences: { ...defaults.preferences, ...(parsed.preferences ?? {}) },
         };
       }
@@ -118,79 +227,38 @@ export function saveStore(snapshot: StoreSnapshot): boolean {
   }
 }
 
-export function serializeObjectPayload(e: InfrastructureObjectEntity): string {
-  return JSON.stringify({
-    id: e.id,
-    code: e.code,
-    name: e.name,
-    description: e.description,
-    category_id: e.categoryId,
-    region_id: e.regionId,
-    district_id: e.districtId ?? '',
-    geometry_json: e.geometryJson,
-    operational_status: e.operationalStatus,
-    lifecycle: e.lifecycle,
-    sensitivity: e.sensitivity,
-    passport_json: e.passportJson,
-    accuracy_m: e.accuracyM,
-  });
+export function isObjectEdit(op: SyncOperationEntity, objectId: string): boolean {
+  return op.entityType === 'infrastructure' && op.objectId === objectId;
 }
 
-function deserializeObjectPayload(
-  obj: Record<string, unknown>,
-  id: string,
-  version: number,
-  updatedAtIso: string,
-  isPublicProjected: boolean
-): InfrastructureObjectEntity {
-  const districtRaw = typeof obj.district_id === 'string' ? obj.district_id : '';
-  return {
-    id,
-    code: typeof obj.code === 'string' ? obj.code : 'DEMO-NEW',
-    name: typeof obj.name === 'string' ? obj.name : 'Yangi obyekt',
-    description: typeof obj.description === 'string' ? obj.description : '',
-    categoryId: typeof obj.category_id === 'string' ? obj.category_id : 'other',
-    regionId: typeof obj.region_id === 'string' ? obj.region_id : 'UZ-TK',
-    districtId: districtRaw.length > 0 ? districtRaw : null,
-    geometryJson:
-      typeof obj.geometry_json === 'string'
-        ? obj.geometry_json
-        : GeoUtils.encodeGeoJson('Point', [{ lat: 41.299, lon: 69.240 }]),
-    operationalStatus: typeof obj.operational_status === 'string' ? obj.operational_status : 'unknown',
-    lifecycle: typeof obj.lifecycle === 'string' ? obj.lifecycle : 'draft',
-    sensitivity: typeof obj.sensitivity === 'string' ? obj.sensitivity : 'restricted',
-    version,
-    passportJson: typeof obj.passport_json === 'string' ? obj.passport_json : '{"schema_version":1}',
-    accuracyM: typeof obj.accuracy_m === 'number' ? obj.accuracy_m : null,
-    updatedAt: updatedAtIso,
-    isSynthetic: true,
-    isPublicProjected,
-  };
-}
-
-function isPendingObjectEdit(op: SyncOperationEntity, objectId: string): boolean {
-  return op.status === 'pending' && op.entityType === 'infrastructure' && op.objectId === objectId;
-}
-
-/** The registry object as the user last saved it, including edits still waiting in the offline queue. */
+/** The registry object as its editor last saved it, including edits the server has not accepted yet. */
 export function findObjectWithQueuedEdits(
-  store: Pick<StoreSnapshot, 'infrastructure' | 'syncQueue'>,
+  objects: InfrastructureObjectEntity[],
+  queue: SyncOperationEntity[],
   objectId: string
 ): InfrastructureObjectEntity | null {
-  const stored = store.infrastructure.find((o) => o.id === objectId) ?? null;
-  const op = store.syncQueue.find((item) => isPendingObjectEdit(item, objectId));
-  if (!op) return stored;
-  try {
-    return deserializeObjectPayload(
-      JSON.parse(op.payloadJson) as Record<string, unknown>,
-      objectId,
-      (stored?.version ?? 0) + 1,
-      op.createdAt,
-      stored?.isPublicProjected ?? false
-    );
-  } catch {
-    return stored;
+  const stored = objects.find((o) => o.id === objectId) ?? null;
+  // After a refused update the server's copy is shown; a refused new object exists only in the queue.
+  const op = queue.find(
+    (item) => isObjectEdit(item, objectId) && (item.status === 'pending' || !stored)
+  );
+  return op ? applyQueuedEdit(stored, op) : stored;
+}
+
+/** The oldest edit to send next. Edits of one object go in order, so a skipped one holds the rest back. */
+export function nextQueuedEdit(
+  queue: SyncOperationEntity[],
+  account: UserAccountEntity,
+  skippedIds: ReadonlySet<string>
+): SyncOperationEntity | null {
+  const heldObjects = new Set<string | null>();
+  for (const op of [...queue].reverse()) {
+    if (op.entityType !== 'infrastructure' || op.status !== 'pending') continue;
+    if (!isOwnOperation(op, account)) continue;
+    if (!skippedIds.has(op.operationId) && !heldObjects.has(op.objectId)) return op;
+    heldObjects.add(op.objectId);
   }
+  return null;
 }
 
 function serializeEmergencyPayload(
@@ -244,7 +312,6 @@ function deserializeEmergencyPayload(
     accuracyM: typeof obj.accuracy_m === 'number' ? obj.accuracy_m : null,
     updatedAt: updatedAtIso,
     isSynthetic: true,
-    isPublicProjected: true,
   };
 }
 
@@ -282,149 +349,141 @@ export const Repository = {
     };
   },
 
-  saveInfrastructureObject(
+  /**
+   * Queues an edit of a registry object. Every edit goes through the queue, online or not, so that
+   * a lost answer can be repeated under the same operation id instead of creating a duplicate.
+   * Returns null when the object being edited is no longer available.
+   */
+  queueObjectEdit(
     store: StoreSnapshot,
-    params: {
-      existingId: string | null;
-      code: string;
-      name: string;
-      description: string;
-      categoryId: string;
-      regionId: string;
-      geometryJson: string;
-      operationalStatus: string;
-      passportJson: string;
-      accuracyM: number | null;
-      attachments: { filename: string; uriString: string }[];
-      isOffline: boolean;
-    }
-  ): { next: StoreSnapshot; resultId: string; queued: boolean } {
+    objects: InfrastructureObjectEntity[],
+    params: ObjectEditParams,
+    account: UserAccountEntity
+  ): { next: StoreSnapshot; operation: SyncOperationEntity } | null {
     const nowIso = currentIsoUtc();
-    const existing = params.existingId
-      ? store.infrastructure.find((o) => o.id === params.existingId) ?? null
-      : null;
-    // An object created offline exists only in the queue, so keep the requested id.
-    const targetId = params.existingId ?? `obj-${makeUuid().slice(0, 8)}`;
-    // This save already contains any earlier queued edit of the same object, so it replaces it.
-    const supersededOp = store.syncQueue.find((op) => isPendingObjectEdit(op, targetId));
-    const remainingQueue = store.syncQueue.filter((op) => op !== supersededOp);
-    const nextVersion = (existing?.version ?? 0) + 1;
-    const entity: InfrastructureObjectEntity = {
-      id: targetId,
+    const existingId = params.existingId && (store.syncedIds[params.existingId] ?? params.existingId);
+    const objectId = existingId ?? makeUuid();
+    const existing = objects.find((o) => o.id === objectId) ?? null;
+    const queued = store.syncQueue.filter(
+      (op) => isObjectEdit(op, objectId) && isOwnOperation(op, account)
+    );
+    if (existingId && !existing && queued.length === 0) return null;
+    // This save already contains an earlier queued edit, so it replaces it, unless the server may
+    // have applied that one already: then this edit follows it.
+    const superseded = queued.find((op) => !op.attempted);
+    const isUpdate = existing !== null || queued.some((op) => op.attempted);
+    const payload: ObjectPayload = {
       code: params.code.trim(),
       name: params.name.trim(),
       description: params.description.trim(),
-      categoryId: params.categoryId,
-      regionId: params.regionId,
-      districtId: existing?.districtId ?? `DEMO-${params.regionId}`,
-      geometryJson: params.geometryJson,
-      operationalStatus: params.operationalStatus,
-      lifecycle: existing?.lifecycle ?? 'draft',
-      sensitivity: existing?.sensitivity ?? 'restricted',
-      version: nextVersion,
-      passportJson: params.passportJson,
-      accuracyM: params.accuracyM,
-      updatedAt: nowIso,
-      isSynthetic: true,
-      isPublicProjected: existing?.isPublicProjected ?? false,
+      category_id: params.categoryId,
+      region_id: params.regionId,
+      district_id: existing?.regionId === params.regionId ? existing.districtId : null,
+      geometry: JSON.parse(params.geometryJson),
+      operational_status: params.operationalStatus,
+      passport: JSON.parse(params.passportJson) as Record<string, unknown>,
+      accuracy_m: params.accuracyM,
     };
-
-    const draftKey = params.existingId ?? 'new-object';
-    const nextDrafts = { ...store.drafts };
-    delete nextDrafts[draftKey];
-
-    const newAtts: ObjectAttachmentEntity[] = params.attachments.map((att) => ({
+    const operation: SyncOperationEntity = {
+      operationId: makeUuid(),
+      entityType: 'infrastructure',
+      action: isUpdate ? 'update' : 'create',
+      objectId,
+      objectName: `${payload.code} · ${payload.name}`,
+      expectedVersion:
+        superseded?.status === 'pending'
+          ? superseded.expectedVersion
+          : params.baseVersion ?? existing?.version ?? null,
+      payloadJson: JSON.stringify(payload),
+      status: 'pending',
+      ownerId: account.id,
+      createdAt: nowIso,
+    };
+    const attachments: ObjectAttachmentEntity[] = params.attachments.map((att) => ({
       id: makeUuid(),
-      objectId: targetId,
+      objectId,
       reportId: null,
       filename: att.filename,
       mimeType: att.filename.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg',
       uriString: att.uriString,
-      scanStatus: params.isOffline ? 'pending_scan' : 'quarantined_local',
+      scanStatus: 'quarantined_local',
       createdAt: nowIso,
     }));
-
-    if (params.isOffline) {
-      const op: SyncOperationEntity = {
-        operationId: makeUuid(),
-        entityType: 'infrastructure',
-        action: existing == null ? 'create' : 'update',
-        objectId: targetId,
-        objectName: params.name.trim(),
-        expectedVersion: supersededOp ? supersededOp.expectedVersion : existing?.version ?? null,
-        payloadJson: serializeObjectPayload(entity),
-        status: 'pending',
-        createdAt: nowIso,
-      };
-      const next: StoreSnapshot = {
+    const drafts = { ...store.drafts };
+    delete drafts[params.existingId ?? 'new-object'];
+    return {
+      next: {
         ...store,
-        syncQueue: [op, ...remainingQueue],
-        attachments: [...newAtts, ...store.attachments],
-        drafts: nextDrafts,
+        syncQueue: [operation, ...store.syncQueue.filter((op) => op !== superseded)],
+        attachments: [...attachments, ...store.attachments],
+        drafts,
+      },
+      operation,
+    };
+  },
+
+  markEditAttempted(store: StoreSnapshot, operationId: string): StoreSnapshot {
+    return {
+      ...store,
+      syncQueue: store.syncQueue.map((op) =>
+        op.operationId === operationId ? { ...op, attempted: true } : op
+      ),
+    };
+  },
+
+  /** The server accepted an edit: later edits and local records follow the object it returned. */
+  settleEdit(
+    store: StoreSnapshot,
+    operation: SyncOperationEntity,
+    saved: InfrastructureObjectEntity
+  ): StoreSnapshot {
+    const localId = operation.objectId ?? saved.id;
+    return {
+      ...store,
+      syncQueue: store.syncQueue
+        .filter((op) => op.operationId !== operation.operationId)
+        .map((op) =>
+          isObjectEdit(op, localId)
+            ? { ...op, action: 'update', objectId: saved.id, expectedVersion: saved.version }
+            : op
+        ),
+      attachments: store.attachments.map((att) =>
+        att.objectId === localId ? { ...att, objectId: saved.id } : att
+      ),
+      inspections: store.inspections.map((ins) =>
+        ins.objectId === localId ? { ...ins, objectId: saved.id } : ins
+      ),
+      syncedIds:
+        localId === saved.id ? store.syncedIds : { ...store.syncedIds, [localId]: saved.id },
+    };
+  },
+
+  /** The server refused an edit: it stays in the queue for its author to retry, correct or discard. */
+  refuseEdit(
+    store: StoreSnapshot,
+    operation: SyncOperationEntity,
+    errorMessage: string,
+    serverVersion: number | null
+  ): StoreSnapshot {
+    const newer = store.syncQueue.filter(
+      (op) => isObjectEdit(op, operation.objectId ?? '') && op.operationId !== operation.operationId
+    );
+    if (operation.action === 'create' && newer.length > 0) {
+      // A later save holds the complete object, so it takes over as the creation.
+      return {
+        ...store,
+        syncQueue: store.syncQueue
+          .filter((op) => op.operationId !== operation.operationId)
+          .map((op) => (newer.includes(op) ? { ...op, action: 'create' } : op)),
       };
-      return { next, resultId: targetId, queued: true };
     }
-
-    const nextInfra = [entity, ...store.infrastructure.filter((o) => o.id !== targetId)];
-    const next: StoreSnapshot = {
-      ...store,
-      infrastructure: nextInfra,
-      syncQueue: remainingQueue,
-      attachments: [...newAtts, ...store.attachments],
-      drafts: nextDrafts,
-    };
-    return { next, resultId: targetId, queued: false };
-  },
-
-  submitObjectForReview(store: StoreSnapshot, objectId: string): StoreSnapshot {
-    const obj = store.infrastructure.find((o) => o.id === objectId);
-    if (!obj) return store;
-    const nowIso = currentIsoUtc();
-    const updated: InfrastructureObjectEntity = {
-      ...obj,
-      lifecycle: 'submitted',
-      version: obj.version + 1,
-      updatedAt: nowIso,
-    };
-    const notif: NotificationEntity = {
-      id: makeUuid(),
-      userId: null,
-      title: 'Obyekt tekshiruvga yuborildi',
-      body: `${obj.code} · ${obj.name} ko‘rib chiqish uchun navbatga qo‘shildi.`,
-      kind: 'object_submitted',
-      readAt: null,
-      createdAt: nowIso,
-    };
     return {
       ...store,
-      infrastructure: store.infrastructure.map((o) => (o.id === objectId ? updated : o)),
-      notifications: [notif, ...store.notifications],
-    };
-  },
-
-  reviewObject(store: StoreSnapshot, objectId: string, approve: boolean): StoreSnapshot {
-    const obj = store.infrastructure.find((o) => o.id === objectId);
-    if (!obj) return store;
-    const nowIso = currentIsoUtc();
-    const updated: InfrastructureObjectEntity = {
-      ...obj,
-      lifecycle: approve ? 'published' : 'requires_correction',
-      version: obj.version + 1,
-      updatedAt: nowIso,
-    };
-    const notif: NotificationEntity = {
-      id: makeUuid(),
-      userId: null,
-      title: approve ? 'Obyekt nashr etildi' : 'Tuzatish talab qilinadi',
-      body: `${obj.code} · ${obj.name}`,
-      kind: 'object_review',
-      readAt: null,
-      createdAt: nowIso,
-    };
-    return {
-      ...store,
-      infrastructure: store.infrastructure.map((o) => (o.id === objectId ? updated : o)),
-      notifications: [notif, ...store.notifications],
+      syncQueue: store.syncQueue.map((op) =>
+        op.operationId === operation.operationId
+          ? { ...op, status: 'conflict', attempted: false, errorMessage, serverVersion }
+          : op
+      ),
     };
   },
 
@@ -450,21 +509,7 @@ export const Repository = {
       nextInspectionDate: params.nextInspectionDate?.trim() || null,
       createdAt: nowIso,
     };
-    const nextInfra = store.infrastructure.map((obj) =>
-      obj.id === params.objectId
-        ? {
-            ...obj,
-            operationalStatus: params.operationalStatus,
-            version: obj.version + 1,
-            updatedAt: nowIso,
-          }
-        : obj
-    );
-    return {
-      ...store,
-      inspections: [inspection, ...store.inspections],
-      infrastructure: nextInfra,
-    };
+    return { ...store, inspections: [inspection, ...store.inspections] };
   },
 
   submitCitizenReport(
@@ -607,7 +652,6 @@ export const Repository = {
       accuracyM: params.pinAccuracyM,
       updatedAt: nowIso,
       isSynthetic: true,
-      isPublicProjected: true,
     };
 
     const reportId = `rep-emg-${shortHex}`;
@@ -683,7 +727,7 @@ export const Repository = {
     return {
       next: {
         ...store,
-        infrastructure: [entity, ...store.infrastructure],
+        incidents: [entity, ...store.incidents],
         reports: nextReports,
         notifications: [notif, ...store.notifications],
       },
@@ -693,14 +737,10 @@ export const Repository = {
 
   requestRoute(
     store: StoreSnapshot,
-    objectId: string,
+    obj: InfrastructureObjectEntity,
     origin: GeoPoint,
     requestedById: string
   ): { ok: true; next: StoreSnapshot; route: ApprovedRouteEntity } | { ok: false; error: string } {
-    const obj = store.infrastructure.find((o) => o.id === objectId);
-    if (!obj) {
-      return { ok: false, error: 'Obyekt topilmadi.' };
-    }
     if (obj.lifecycle !== 'published') {
       return { ok: false, error: 'Faqat tasdiqlangan operativ obyektga marshrut tuziladi.' };
     }
@@ -808,18 +848,18 @@ export const Repository = {
     };
   },
 
-  synchronizeQueue(
+  /** Settles queued citizen reports and emergency pins, which are still kept on this device only. */
+  flushLocalReports(
     store: StoreSnapshot,
-    account: UserAccountEntity | null,
     clearOfflineFlag = true
-  ): { next: StoreSnapshot; result: SyncFlushResult } {
-    const pending = store.syncQueue.filter((op) => op.status === 'pending');
+  ): { next: StoreSnapshot; pushedReports: number } {
+    const pending = store.syncQueue.filter(
+      (op) => op.status === 'pending' && op.entityType !== 'infrastructure'
+    );
     let pushedReports = 0;
-    let pushedInfrastructure = 0;
-    let conflicts = 0;
     const nowIso = currentIsoUtc();
 
-    let infrastructure = [...store.infrastructure];
+    let incidents = [...store.incidents];
     let reports = [...store.reports];
     let syncQueue = [...store.syncQueue];
     const notifications = [...store.notifications];
@@ -838,7 +878,6 @@ export const Repository = {
             ? { ...item, status: 'conflict', errorMessage: 'Payload formati noto‘g‘ri' }
             : item
         );
-        conflicts++;
         continue;
       }
 
@@ -848,7 +887,7 @@ export const Repository = {
           op.objectId ?? `emg-${makeUuid().slice(0, 6)}`,
           nowIso
         );
-        infrastructure = [entity, ...infrastructure.filter((o) => o.id !== entity.id)];
+        incidents = [entity, ...incidents.filter((o) => o.id !== entity.id)];
         const reportId = typeof payload.report_id === 'string' ? payload.report_id : null;
         if (reportId) {
           reports = reports.map((r) =>
@@ -868,7 +907,7 @@ export const Repository = {
         });
         syncQueue = syncQueue.filter((item) => item.operationId !== op.operationId);
         pushedReports++;
-      } else if (op.entityType === 'citizen_report') {
+      } else {
         const reportId =
           typeof payload.report_id === 'string' ? payload.report_id : op.objectId;
         if (reportId) {
@@ -888,40 +927,6 @@ export const Repository = {
         });
         syncQueue = syncQueue.filter((item) => item.operationId !== op.operationId);
         pushedReports++;
-      } else {
-        if (!isAccountEmployee(account)) {
-          continue;
-        }
-        const existing = op.objectId
-          ? infrastructure.find((o) => o.id === op.objectId) ?? null
-          : null;
-        if (
-          existing &&
-          op.expectedVersion !== null &&
-          existing.version !== op.expectedVersion
-        ) {
-          syncQueue = syncQueue.map((item) =>
-            item.operationId === op.operationId
-              ? {
-                  ...item,
-                  status: 'conflict',
-                  errorMessage: `409 Conflict: server versiyasi v${existing.version}, kutilgan v${op.expectedVersion}.`,
-                }
-              : item
-          );
-          conflicts++;
-          continue;
-        }
-        const entity = deserializeObjectPayload(
-          payload,
-          op.objectId ?? `obj-${makeUuid().slice(0, 8)}`,
-          (existing?.version ?? 0) + 1,
-          nowIso,
-          existing?.isPublicProjected ?? false
-        );
-        infrastructure = [entity, ...infrastructure.filter((o) => o.id !== entity.id)];
-        syncQueue = syncQueue.filter((item) => item.operationId !== op.operationId);
-        pushedInfrastructure++;
       }
     }
 
@@ -930,68 +935,53 @@ export const Repository = {
       ...store.preferences,
       offlineMode: clearOfflineFlag ? false : store.preferences.offlineMode,
       lastSyncAtMs:
-        pushedReports + pushedInfrastructure > 0 || clearOfflineFlag
-          ? now
-          : store.preferences.lastSyncAtMs,
+        pushedReports > 0 || clearOfflineFlag ? now : store.preferences.lastSyncAtMs,
     };
 
     return {
       next: {
         ...store,
         preferences: nextPrefs,
-        infrastructure,
+        incidents,
         reports,
         syncQueue,
         notifications,
       },
-      result: { pushedReports, pushedInfrastructure, conflicts },
+      pushedReports,
     };
   },
 
-  createSimulatedConflict(store: StoreSnapshot, objectId: string): StoreSnapshot {
-    const obj = store.infrastructure.find((o) => o.id === objectId);
-    if (!obj) return store;
-    const op: SyncOperationEntity = {
-      operationId: makeUuid(),
-      entityType: 'infrastructure',
-      action: 'update',
-      objectId: obj.id,
-      objectName: obj.name,
-      expectedVersion: Math.max(0, obj.version - 1),
-      payloadJson: serializeObjectPayload({
-        ...obj,
-        description: `${obj.description} [Local offline edit]`,
-      }),
-      status: 'conflict',
-      errorMessage: `409: Yozuv boshqa foydalanuvchi tomonidan yangilangan (v${obj.version}).`,
-      createdAt: currentIsoUtc(),
-    };
+  /** Drops a refused edit, together with the files of an object that was never created. */
+  discardEdit(store: StoreSnapshot, operationId: string): StoreSnapshot {
+    const discarded = store.syncQueue.find((op) => op.operationId === operationId);
     return {
       ...store,
-      syncQueue: [op, ...store.syncQueue],
+      syncQueue: store.syncQueue.filter((op) => op !== discarded),
+      attachments:
+        discarded?.action === 'create'
+          ? store.attachments.filter((att) => att.objectId !== discarded.objectId)
+          : store.attachments,
     };
   },
 
-  resolveConflictAcceptServer(store: StoreSnapshot, operationId: string): StoreSnapshot {
-    return {
-      ...store,
-      syncQueue: store.syncQueue.filter((op) => op.operationId !== operationId),
-    };
-  },
-
-  resolveConflictRetryLocal(store: StoreSnapshot, operationId: string): StoreSnapshot {
+  /** Queues a refused edit again, now meant to replace the version that is on the server. */
+  retryEdit(
+    store: StoreSnapshot,
+    objects: InfrastructureObjectEntity[],
+    operationId: string
+  ): StoreSnapshot {
     return {
       ...store,
       syncQueue: store.syncQueue.map((op) => {
         if (op.operationId !== operationId) return op;
-        const server = op.objectId
-          ? store.infrastructure.find((o) => o.id === op.objectId)
-          : undefined;
+        const known = objects.find((o) => o.id === op.objectId)?.version ?? op.expectedVersion;
         return {
           ...op,
-          expectedVersion: server?.version ?? null,
+          operationId: makeUuid(),
+          expectedVersion: op.action === 'create' ? null : Math.max(op.serverVersion ?? 0, known ?? 0) || null,
           status: 'pending',
           errorMessage: null,
+          serverVersion: null,
         };
       }),
     };

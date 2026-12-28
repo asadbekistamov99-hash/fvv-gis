@@ -2,19 +2,23 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
-  CheckCircle2,
   Edit3,
-  FileText,
   Navigation,
   Paperclip,
   Send,
-  XCircle,
 } from 'lucide-react';
 import { GeoUtils, localizedCategoryName, localizedRegionName, representativePoint } from '../core/geoUtils';
+import { parsePassport, passportFieldText, passportFieldsFor } from '../core/passportFields';
 import { requestBrowserGpsFix } from '../core/locationHelper';
 import { L10n } from '../core/localization';
 import { useApp } from '../context/AppContext';
-import { AppRoute, canAccountReviewOrPublish } from '../types/gis';
+import {
+  AppRoute,
+  canAccountEditObjects,
+  canAccountReviewOrPublish,
+  isLocalIncident,
+} from '../types/gis';
+import { ReviewActions } from '../components/ReviewActions';
 import {
   ConfirmDialog,
   DataRowView,
@@ -24,18 +28,6 @@ import {
   StatusPill,
   SyntheticBadge,
 } from '../components/CommonComponents';
-
-const PASSPORT_LABEL_KEYS: Record<string, { uz: string; ru: string; en: string }> = {
-  measured_pressure_kpa: { uz: 'O‘lchangan bosim (kPa)', ru: 'Давление (кПа)', en: 'Measured pressure (kPa)' },
-  flow_lps: { uz: 'Suv sarfi (L/s)', ru: 'Расход воды (л/с)', en: 'Water flow (L/s)' },
-  measurement_date: { uz: 'O‘lchov sanasi', ru: 'Дата измерения', en: 'Measurement date' },
-  pipe_diameter_mm: { uz: 'Quvur diametri (mm)', ru: 'Диаметр трубы (мм)', en: 'Pipe diameter (mm)' },
-  capacity_m3: { uz: 'Sig‘imi (m³)', ru: 'Объём (м³)', en: 'Capacity (m³)' },
-  pump_count: { uz: 'Nasoslar soni', ru: 'Число насосов', en: 'Pump count' },
-  voltage_kv: { uz: 'Kuchlanish (kV)', ru: 'Напряжение (кВ)', en: 'Voltage (kV)' },
-  transformer_mva: { uz: 'Transformator (MVA)', ru: 'Мощность (МВА)', en: 'Capacity (MVA)' },
-  owner_org: { uz: 'Balansda saqlovchi', ru: 'Балансодержатель', en: 'Operator / Owner' },
-};
 
 export const PassportScreen: React.FC<{
   objectId: string;
@@ -50,9 +42,7 @@ export const PassportScreen: React.FC<{
     getInspectionsForObject,
     getAttachmentsForObject,
     submitObjectForReview,
-    reviewObject,
     requestRoute,
-    simulateConflict,
     syncQueue,
     showMessage,
   } = useApp();
@@ -65,14 +55,7 @@ export const PassportScreen: React.FC<{
   const inspections = getInspectionsForObject(objectId);
   const attachments = getAttachmentsForObject(objectId);
 
-  const parsedPassport = useMemo(() => {
-    if (!obj) return {} as Record<string, unknown>;
-    try {
-      return JSON.parse(obj.passportJson) as Record<string, unknown>;
-    } catch {
-      return {} as Record<string, unknown>;
-    }
-  }, [obj]);
+  const passport = useMemo(() => parsePassport(obj?.passportJson ?? '{}'), [obj]);
 
   if (!obj) {
     return (
@@ -87,12 +70,26 @@ export const PassportScreen: React.FC<{
   const parsedGeom = GeoUtils.parseGeoJson(obj.geometryJson);
   const coord = parsedGeom ? representativePoint(parsedGeom) : null;
   const isReviewer = canAccountReviewOrPublish(state.account);
-  const hasMeasurementDate = Boolean(parsedPassport.measurement_date);
+  const isRegistryObject = !isLocalIncident(obj.id);
+  const canEdit = isRegistryObject && canAccountEditObjects(state.account);
+  const lacksMeasurement = obj.categoryId === 'fire_hydrant' && !passport.measurement_date;
+  const fields = passportFieldsFor(obj.categoryId);
+  const otherValues = Object.entries(passport).filter(
+    ([key, value]) =>
+      !['schema_version', 'pressure_unit'].includes(key) &&
+      !fields.some((field) => field.key === key) &&
+      value !== null &&
+      typeof value !== 'object'
+  );
   // Workflow actions need the registry copy, so they wait until the queued edit is synchronized.
   const isQueued = syncQueue.some(
-    (op) => op.objectId === obj.id && op.entityType === 'infrastructure' && op.status === 'pending'
+    (op) =>
+      op.objectId === obj.id &&
+      op.entityType === 'infrastructure' &&
+      (op.status === 'pending' || op.action === 'create')
   );
   const canSubmit =
+    canEdit &&
     !isQueued &&
     (obj.lifecycle === 'draft' ||
       obj.lifecycle === 'requires_correction' ||
@@ -133,15 +130,17 @@ export const PassportScreen: React.FC<{
           <span>{L10n.pick(locale, 'Orqaga', 'Назад', 'Back')}</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => onNavigate({ name: 'objectForm', objectId: obj.id })}
-          data-testid="passport_edit_button"
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--primary-container)] text-[var(--on-primary-container)] text-xs font-bold cursor-pointer"
-        >
-          <Edit3 className="w-3.5 h-3.5" />
-          <span>{L10n.text(locale, 'edit')}</span>
-        </button>
+        {canEdit && (
+          <button
+            type="button"
+            onClick={() => onNavigate({ name: 'objectForm', objectId: obj.id })}
+            data-testid="passport_edit_button"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--primary-container)] text-[var(--on-primary-container)] text-xs font-bold cursor-pointer"
+          >
+            <Edit3 className="w-3.5 h-3.5" />
+            <span>{L10n.text(locale, 'edit')}</span>
+          </button>
+        )}
       </div>
 
       {/* Header card */}
@@ -164,7 +163,7 @@ export const PassportScreen: React.FC<{
 
       {/* Measurements & Offline Warning */}
       <SectionCard title={L10n.text(locale, 'technicalPassport')}>
-        {!hasMeasurementDate && (
+        {lacksMeasurement && (
           <div className="mb-3 rounded-xl bg-[var(--tertiary-container)]/75 text-[var(--on-tertiary-container)] px-3 py-2.5 text-xs font-semibold flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>
@@ -197,37 +196,24 @@ export const PassportScreen: React.FC<{
           {obj.accuracyM !== null && (
             <DataRowView label={L10n.text(locale, 'accuracy')} value={`±${obj.accuracyM} m`} mono />
           )}
-          <DataRowView
-            label={L10n.text(locale, 'pressure')}
-            value={parsedPassport.measured_pressure_kpa !== undefined ? `${parsedPassport.measured_pressure_kpa} kPa` : null}
-            mono
-          />
-          <DataRowView
-            label={L10n.text(locale, 'flow')}
-            value={parsedPassport.flow_lps !== undefined ? `${parsedPassport.flow_lps} L/s` : null}
-            mono
-          />
-          <DataRowView
-            label={L10n.text(locale, 'measurement')}
-            value={parsedPassport.measurement_date !== undefined ? String(parsedPassport.measurement_date) : null}
-            mono
-          />
-          {Object.entries(parsedPassport)
-            .filter(
-              ([k]) =>
-                !['schema_version', 'measured_pressure_kpa', 'flow_lps', 'measurement_date'].includes(k)
-            )
-            .map(([k, v]) => {
-              const trans = PASSPORT_LABEL_KEYS[k];
-              const label = trans ? L10n.pick(locale, trans.uz, trans.ru, trans.en) : k;
-              return <DataRowView key={k} label={label} value={v === null ? null : String(v)} />;
-            })}
+          {fields.map((field) => {
+            const text = passportFieldText(field, passport[field.key]);
+            if (text === '') return null;
+            const label = L10n.pick(locale, field.labelUz, field.labelRu, field.labelEn);
+            return <DataRowView key={field.key} label={label} value={text} mono={field.kind !== 'text'} />;
+          })}
+          {otherValues.map(([key, value]) => (
+            <DataRowView key={key} label={key.replace(/_/g, ' ')} value={String(value)} />
+          ))}
           <DataRowView label={L10n.text(locale, 'updated')} value={obj.updatedAt} mono />
         </div>
       </SectionCard>
 
       {/* Attachments */}
       <SectionCard title={`${L10n.text(locale, 'attachments')} (${attachments.length})`}>
+        <p className="mb-2 text-[11px] text-[var(--ink-muted)]">
+          {L10n.text(locale, 'attachmentsLocalHint')}
+        </p>
         {attachments.length === 0 ? (
           <p className="text-xs text-[var(--ink-muted)]">{L10n.text(locale, 'empty')}</p>
         ) : (
@@ -291,28 +277,7 @@ export const PassportScreen: React.FC<{
           </button>
         )}
 
-        {!isQueued && isReviewer && obj.lifecycle === 'submitted' && (
-          <>
-            <button
-              type="button"
-              onClick={() => reviewObject(obj.id, true)}
-              data-testid="passport_approve_publish_button"
-              className="flex-1 min-w-[180px] h-12 rounded-xl bg-[#4CAF50] text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              <span>{L10n.text(locale, 'publish')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => reviewObject(obj.id, false)}
-              data-testid="passport_reject_button"
-              className="flex-1 min-w-[160px] h-12 rounded-xl bg-[var(--error)] text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <XCircle className="w-4 h-4" />
-              <span>{L10n.text(locale, 'reject')}</span>
-            </button>
-          </>
-        )}
+        {isRegistryObject && !isQueued && isReviewer && <ReviewActions object={obj} />}
 
         {!isQueued && obj.lifecycle === 'published' && (
           <button
@@ -325,21 +290,6 @@ export const PassportScreen: React.FC<{
             <span>{L10n.text(locale, 'requestRoute')}</span>
           </button>
         )}
-      </div>
-
-      <div className="pt-1 flex justify-end">
-        <button
-          type="button"
-          hidden={isQueued}
-          onClick={() => {
-            simulateConflict(obj.id);
-            onNavigate({ name: 'sync' });
-          }}
-          className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--ink-muted)] hover:text-[var(--error)] cursor-pointer"
-        >
-          <FileText className="w-3.5 h-3.5" />
-          <span>Simulate Sync Conflict (409)</span>
-        </button>
       </div>
 
       <ConfirmDialog

@@ -733,6 +733,58 @@ const STRINGS: Record<string, Record<AppLocale, string>> = {
     en: 'Powered by Google Maps Platform (Satellite Hybrid, Live Traffic, Transit, Bicycling & Street View 360°) with automatic offline fallback.',
   },
   liveTrafficLabel: { uz: 'Jonli trafik', ru: 'Пробки онлайн', en: 'Live traffic' },
+  objectUnavailableMsg: {
+    uz: 'Obyekt topilmadi yoki unga ruxsatingiz yo‘q.',
+    ru: 'Объект не найден или у вас нет к нему доступа.',
+    en: 'The object was not found or you have no access to it.',
+  },
+  reviewNeedsNetworkMsg: {
+    uz: 'Ko‘rib chiqish amallari faqat tarmoqda bajariladi.',
+    ru: 'Действия по проверке доступны только при подключении к сети.',
+    en: 'Review actions need a network connection.',
+  },
+  objectSubmittedMsg: {
+    uz: 'Obyekt ko‘rib chiqishga yuborildi.',
+    ru: 'Объект отправлен на проверку.',
+    en: 'Object submitted for review.',
+  },
+  objectPublishedMsg: { uz: 'Obyekt nashr etildi.', ru: 'Объект опубликован.', en: 'Object published.' },
+  objectReturnedMsg: {
+    uz: 'Tuzatishga qaytarildi.',
+    ru: 'Возвращено на исправление.',
+    en: 'Returned for correction.',
+  },
+  returnReason: { uz: 'Qaytarish sababi', ru: 'Причина возврата', en: 'Reason for returning' },
+  editRefusedMsg: {
+    uz: 'Server ayrim tahrirlarni qabul qilmadi. Navbatni ko‘rib chiqing.',
+    ru: 'Сервер не принял некоторые правки. Проверьте очередь.',
+    en: 'The server refused some edits. Check the queue.',
+  },
+  editDiscardedMsg: { uz: 'Tahrir bekor qilindi.', ru: 'Правка отменена.', en: 'Edit discarded.' },
+  editRequeuedMsg: {
+    uz: 'Tahrir qayta navbatga qo‘yildi.',
+    ru: 'Правка снова в очереди.',
+    en: 'Edit queued again.',
+  },
+  conflictHint: {
+    uz: 'Obyekt siz tahrirlayotgan paytda o‘zgargan. Tahriringizni saqlasangiz, u serverdagi versiya o‘rniga yoziladi.',
+    ru: 'Объект изменился, пока вы его редактировали. Если сохранить вашу правку, она заменит версию на сервере.',
+    en: 'The object changed while you were editing it. Keeping your edit replaces the version on the server.',
+  },
+  keepMyEdit: { uz: 'Tahririmni saqlash', ru: 'Сохранить мою правку', en: 'Keep my edit' },
+  retryEdit: { uz: 'Qayta yuborish', ru: 'Отправить снова', en: 'Send again' },
+  correctEdit: { uz: 'Tuzatish', ru: 'Исправить', en: 'Correct' },
+  discardEdit: { uz: 'Tahrirni bekor qilish', ru: 'Отменить правку', en: 'Discard edit' },
+  geometryIncompleteMsg: {
+    uz: 'Chiziq uchun kamida 2 ta, hudud uchun kamida 3 ta nuqta kerak.',
+    ru: 'Для линии нужно не менее 2 точек, для области — не менее 3.',
+    en: 'A line needs at least 2 points and an area at least 3.',
+  },
+  attachmentsLocalHint: {
+    uz: 'Fayllar hozircha faqat shu qurilmada saqlanadi.',
+    ru: 'Файлы пока хранятся только на этом устройстве.',
+    en: 'Files are kept on this device only for now.',
+  },
   codeFormatMsg: {
     uz: '6 xonali tasdiqlash kodini kiriting.',
     ru: 'Введите 6-значный код подтверждения.',

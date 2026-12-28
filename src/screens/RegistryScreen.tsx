@@ -3,7 +3,12 @@ import { Lock, Search } from 'lucide-react';
 import { localizedCategoryName, localizedRegionName } from '../core/geoUtils';
 import { L10n } from '../core/localization';
 import { useApp } from '../context/AppContext';
-import { AppRoute, canAccountReviewOrPublish } from '../types/gis';
+import {
+  AppRoute,
+  REVIEW_LIFECYCLES,
+  canAccountEditObjects,
+  canAccountReviewOrPublish,
+} from '../types/gis';
 import {
   CategoryIcon,
   EmptyPanel,
@@ -35,7 +40,7 @@ export const RegistryScreen: React.FC<{ onNavigate: (route: AppRoute) => void }>
     const q = query.trim().toLowerCase();
     return allObjects.filter((obj) => {
       if (statusFilter === 'submitted') {
-        if (obj.lifecycle !== 'submitted') return false;
+        if (!REVIEW_LIFECYCLES.has(obj.lifecycle)) return false;
       } else if (statusFilter !== 'all' && obj.operationalStatus !== statusFilter) {
         return false;
       }
@@ -83,14 +88,16 @@ export const RegistryScreen: React.FC<{ onNavigate: (route: AppRoute) => void }>
             {filtered.length} / {allObjects.length}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => onNavigate({ name: 'objectForm', objectId: null })}
-          data-testid="registry_add_button"
-          className="px-4 py-2.5 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-xs font-extrabold cursor-pointer hover:opacity-95"
-        >
-          + {L10n.text(locale, 'addRegistryItem')}
-        </button>
+        {canAccountEditObjects(state.account) && (
+          <button
+            type="button"
+            onClick={() => onNavigate({ name: 'objectForm', objectId: null })}
+            data-testid="registry_add_button"
+            className="px-4 py-2.5 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-xs font-extrabold cursor-pointer hover:opacity-95"
+          >
+            + {L10n.text(locale, 'addRegistryItem')}
+          </button>
+        )}
       </div>
 
       {/* Search bar */}

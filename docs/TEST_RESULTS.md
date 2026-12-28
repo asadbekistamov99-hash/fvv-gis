@@ -9,7 +9,13 @@ The FastAPI/PostGIS backend was restored from Git history. The Flutter app and t
 - `api` and `gateway` images built; `db`, `redis`, `api` and `gateway` ran together with Compose.
 - HTTP checks: a wrong OTP was rejected; an administrator received no token before MFA; `/infrastructure` returned 401 without a token, 403 to a citizen and 30 objects to an employee; `/admin/users` returned 403 to both.
 - Not exercised: Eskiz SMS, Firebase, S3, ClamAV, Martin, OSRM, backup/restore, production TLS.
-- Web sign-in, roles, profile and employee applications use this API; checked in a browser against a development server. Other web data is still local.
+- Web sign-in, roles, profile and employee applications use this API; checked in a browser against a development server.
+
+## Web registry on the backend — 2026-12-28 UTC
+
+- API suite: **71 passed** (PostgreSQL 16). Web app: type check and lint clean, **23 tests passed**, production build succeeded.
+- Browser checks against a development server: create, edit, return with a reason, correct and publish; an author cannot approve their own object; offline create and edit sent once; an answer lost in transit did not create a duplicate; version conflict kept or discarded; a duplicate code corrected in the form; review from the admin panel; offline copy after a reload, hidden once the operational grant expires and removed on sign-out; old local objects sent to the server.
+- Reports, emergency pins, inspections, attachments, routes and notifications are still local to the browser. No deployed server or Android build was checked.
 
 Only executed checks are recorded as successful. Source files, deployment configuration, and expected artifact paths do not prove a running integration or a successful Android build.
 

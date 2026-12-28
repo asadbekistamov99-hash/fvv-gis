@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
-  CheckCircle2,
   ClipboardList,
   FileText,
   Lock,
@@ -10,7 +9,6 @@ import {
   PlusSquare,
   Route,
   Users,
-  XCircle,
 } from 'lucide-react';
 import { localizedCategoryName, localizedRegionName } from '../core/geoUtils';
 import { adminSession } from '../core/authSession';
@@ -23,7 +21,8 @@ import {
   rejectEmployee,
 } from '../data/adminUsersApi';
 import { useApp } from '../context/AppContext';
-import { AppRoute } from '../types/gis';
+import { AppRoute, REVIEW_LIFECYCLES } from '../types/gis';
+import { ReviewActions } from '../components/ReviewActions';
 import { BrandLogo } from '../components/BrandLogo';
 import {
   EmptyPanel,
@@ -66,7 +65,6 @@ export const AdminScreen: React.FC<{
     approvedRoutes,
     syncQueue,
     adminUnlocked,
-    reviewObject,
     updateCitizenReportStatus,
     showMessage,
     approveRoute,
@@ -88,13 +86,17 @@ export const AdminScreen: React.FC<{
 
   const submittedObjects = useMemo(
     () =>
-      allObjects.filter(
-        (o) =>
-          o.lifecycle === 'submitted' ||
-          o.lifecycle === 'draft' ||
-          o.lifecycle === 'requires_correction'
-      ),
+      allObjects.filter((o) => REVIEW_LIFECYCLES.has(o.lifecycle)),
     [allObjects]
+  );
+
+  // Objects waiting for review come first and are never cut off.
+  const listedObjects = useMemo(
+    () => [
+      ...submittedObjects,
+      ...allObjects.filter((o) => !REVIEW_LIFECYCLES.has(o.lifecycle)).slice(0, 30),
+    ],
+    [allObjects, submittedObjects]
   );
 
   const loadUsers = useCallback(async () => {
@@ -368,7 +370,7 @@ export const AdminScreen: React.FC<{
               {/* Tab 1: Objects review & moderation */}
               {tab === 'objects' && (
                 <div className="space-y-3">
-                  {allObjects.slice(0, 30).map((obj) => {
+                  {listedObjects.map((obj) => {
                     const cat = categoriesById.get(obj.categoryId);
                     const reg = regionsById.get(obj.regionId);
                     return (
@@ -394,26 +396,7 @@ export const AdminScreen: React.FC<{
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
-                            {obj.lifecycle !== 'published' && (
-                              <button
-                                type="button"
-                                onClick={() => reviewObject(obj.id, true)}
-                                className="px-3 py-2 rounded-xl bg-[#4CAF50] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>{L10n.text(locale, 'publish')}</span>
-                              </button>
-                            )}
-                            {obj.lifecycle === 'submitted' && (
-                              <button
-                                type="button"
-                                onClick={() => reviewObject(obj.id, false)}
-                                className="px-3 py-2 rounded-xl bg-[var(--error)] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <XCircle className="w-3.5 h-3.5" />
-                                <span>{L10n.text(locale, 'reject')}</span>
-                              </button>
-                            )}
+                            <ReviewActions object={obj} compact />
                             <button
                               type="button"
                               onClick={() => setSubView({ kind: 'passport', objectId: obj.id })}

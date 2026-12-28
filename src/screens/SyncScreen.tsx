@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { L10n } from '../core/localization';
 import { useApp } from '../context/AppContext';
-import { SyncOperationEntity } from '../types/gis';
+import { AppRoute, SyncOperationEntity } from '../types/gis';
 import {
   DataRowView,
   EmptyPanel,
@@ -25,7 +25,7 @@ function formatEpochDateTime(ms: number): string {
   )}:${pad(d.getMinutes())}`;
 }
 
-export const SyncScreen: React.FC = () => {
+export const SyncScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({ onNavigate }) => {
   const {
     state,
     syncQueue,
@@ -170,22 +170,36 @@ export const SyncScreen: React.FC = () => {
       <ModalSheet
         open={Boolean(conflictOp)}
         onClose={() => setConflictOp(null)}
-        title={`409 ${L10n.text(locale, 'conflict')}`}
+        title={L10n.text(locale, 'conflict')}
         subtitle={conflictOp?.objectName}
       >
         {conflictOp && (
           <div className="space-y-4">
             <p className="text-sm text-[var(--error)] font-semibold">{conflictOp.errorMessage}</p>
-            <div className="flex gap-2.5">
+            {conflictOp.serverVersion && (
+              <p className="text-xs text-[var(--ink-muted)]">{L10n.text(locale, 'conflictHint')}</p>
+            )}
+            <div className="flex flex-wrap gap-2.5">
+              {conflictOp.action === 'create' && conflictOp.objectId && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ name: 'objectForm', objectId: conflictOp.objectId })}
+                  data-testid="sync_correct_button"
+                  className="flex-1 h-11 rounded-xl bg-[var(--primary-container)] text-[var(--on-primary-container)] text-xs font-bold cursor-pointer"
+                >
+                  {L10n.text(locale, 'correctEdit')}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
                   resolveConflictRetryLocal(conflictOp.operationId);
                   setConflictOp(null);
                 }}
+                data-testid="sync_keep_edit_button"
                 className="flex-1 h-11 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-xs font-bold cursor-pointer"
               >
-                Retry · LOCAL
+                {L10n.text(locale, conflictOp.serverVersion ? 'keepMyEdit' : 'retryEdit')}
               </button>
               <button
                 type="button"
@@ -193,9 +207,10 @@ export const SyncScreen: React.FC = () => {
                   resolveConflictAcceptServer(conflictOp.operationId);
                   setConflictOp(null);
                 }}
+                data-testid="sync_discard_edit_button"
                 className="flex-1 h-11 rounded-xl border border-[var(--outline)] text-xs font-bold text-[var(--ink)] cursor-pointer"
               >
-                Verify · SERVER
+                {L10n.text(locale, 'discardEdit')}
               </button>
             </div>
           </div>

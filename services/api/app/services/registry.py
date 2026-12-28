@@ -100,6 +100,9 @@ def validate_fields(db: Session, values: dict, current=None) -> dict:
     category = db.get(InfrastructureCategory, category_id)
     if category is None:
         raise HTTPException(422, "Kategoriya topilmadi")
+    if "code" in result and db.scalar(select(InfrastructureObject.id).where(
+            InfrastructureObject.code == result["code"], InfrastructureObject.id != getattr(current, "id", ""))):
+        raise HTTPException(422, "Bu kod boshqa obyektda ishlatilgan")
     region_id = result.get("region_id", getattr(current, "region_id", None))
     region = db.get(Region, region_id)
     if region is None:

@@ -8,7 +8,7 @@ O‘zbekiston uchun mustaqil ishlab chiqilgan **React + TypeScript + Vite + Tail
 
 - **UI va Navigatsiya**: React 19, TypeScript, Tailwind CSS v4 (yuqori kontrastli maritime-teal/navy palitra, yorug‘/qorong‘i mavzu), Lucide ikonkalari, `Noto Sans` & `Space Grotesk` shriftlari (`uz` / `ru` / `en`).
 - **Xarita va GIS**: `maplibre-gl` (OpenFreeMap / OpenStreetMap vektor tayllari) va offline rejim yoki tayl yuklanmaganda avtomatik ishga tushadigan interaktiv HTML5 Canvas kontur xaritasi (14 viloyat, Orol/Aydarko‘l konturlari, proksimallik klasterlash, chiziq/poligon geometriyalar, masofa o‘lchash, tezkor pin qo‘yish, A* maxsus texnika marshrutlash, offline tayl hududini rejalashtirish).
-- **Saqlash va offline-first**: Brauzer `localStorage` (`fvv_gis_db_v1`) — 14 hudud, 16 kategoriya, 30 ta sintetik obyekt, tekshiruvlar, marshrutlar, murojaatlar, bildirishnomalar, qoralamalar, offline hududlar, 8 soatlik xodim operativ ruxsati va 409 konflikt yechimi bilan navbat.
+- **Saqlash va offline-first**: Brauzer `localStorage` (`fvv_gis_db_v1`) — 14 hudud, 16 kategoriya, xodim reyestrining offline nusxasi (chiqishda o‘chiriladi), yuborilmagan tahrirlar navbati va versiya konflikti yechimi, qoralamalar, offline hududlar, murojaatlar, tekshiruvlar, marshrutlar, bildirishnomalar.
 - **Geolokatsiya**: Brauzer Geolocation API (GPS topilmasa soxta nuqta qo‘yilmaydi, foydalanuvchiga xabar beriladi).
 
 ## Kirish
@@ -41,7 +41,11 @@ npm test          # Birlik testlari
 
 FastAPI + PostgreSQL/PostGIS API: telefon/OTP va MFA bilan kirish, serverda tekshiriladigan rollar, tasdiqlash jarayoni, audit, sinxronlash va fayl karantini.
 
-> **Hozircha faqat kirish, rollar, profil va xodim arizalari serverda.** Obyektlar, murojaatlar, tekshiruvlar, marshrutlar va bildirishnomalar hali brauzer `localStorage`ida saqlanadi, ularga nisbatan server ruxsatlari ishlamaydi.
+> **Serverda:** kirish, rollar, profil, xodim arizalari, obyektlar reyestri (tahrirlash, ko‘rib chiqish, nashr etish) va uning sinxronlanishi, ommaviy xarita obyektlari.
+>
+> **Hali faqat brauzerda (`localStorage`):** murojaatlar, favqulodda nuqtalar, tekshiruvlar, fayllar, marshrutlar va bildirishnomalar; ularga server ruxsatlari ishlamaydi.
+
+Obyektni tarmoqsiz tahrirlash mumkin, ko‘rib chiqish va nashr etish esa tarmoq talab qiladi. Nashr etilgan obyekt xodimlarga ko‘rinadi; uni fuqarolar xaritasiga chiqarish hozircha faqat API orqali. Bir nechta qismli (`Multi*`) geometriyalar xaritada chizilmaydi. Server javob bermaguncha ommaviy xaritada `SINTETIK DEMO` namunalari turadi.
 
 Docker, Python 3.12+ va `uv` kerak:
 

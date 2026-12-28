@@ -3,7 +3,6 @@ import {
   CategoryEntity,
   CitizenReportEntity,
   InfrastructureObjectEntity,
-  InspectionEntity,
   NotificationEntity,
   RegionEntity,
   UserAccountEntity,
@@ -62,7 +61,8 @@ export const SeedData = {
     { id: 'acc-admin', phone: '+998900000099', fullName: 'Demo administrator', role: 'system_administrator', employeeStatus: 'verified', organizationId: 'org-demo', regionId: 'UZ-TK', districtId: 'DEMO-UZ-TK', department: 'Tizim ma’muriyati', policyEpoch: 1, isSynthetic: true },
   ] as UserAccountEntity[],
 
-  createDemoObjects(): InfrastructureObjectEntity[] {
+  /** Sample shown on the public map until the server has answered once. */
+  createDemoPublicObjects(): InfrastructureObjectEntity[] {
     const statuses = [
       'working',
       'faulty',
@@ -71,130 +71,43 @@ export const SeedData = {
       'not_inspected',
       'unknown',
     ];
-    return Array.from({ length: 30 }, (_, i) => {
+    return [0, 5, 10, 14, 15, 20, 25].map((i) => {
       const region = this.regions[i % this.regions.length];
       const category = this.categories[i % this.categories.length];
       const offset = (Math.floor(i / 14) + 1) * 0.014;
       const lat = region.centerLat + offset;
       const lon = region.centerLon + offset;
-      const primaryType = category.geometryTypesCsv.split(',')[0];
-      let geometryJson: string;
-      if (primaryType === 'LineString') {
-        geometryJson = GeoUtils.encodeGeoJson('LineString', [
-          { lat, lon },
-          { lat: lat + 0.045, lon: lon + 0.075 },
-        ]);
-      } else if (primaryType === 'Polygon') {
-        geometryJson = GeoUtils.encodeGeoJson('Polygon', [
-          { lat, lon },
-          { lat, lon: lon + 0.06 },
-          { lat: lat + 0.05, lon: lon + 0.06 },
-          { lat: lat + 0.05, lon },
-        ]);
-      } else {
-        geometryJson = GeoUtils.encodeGeoJson('Point', [{ lat, lon }]);
-      }
-
-      const measuredAt = isoUtcDaysAgo(3 + i);
-      let passportJson: string;
-      if (category.id === 'fire_hydrant') {
-        passportJson = JSON.stringify({
-          schema_version: 1,
-          hydrant_type: 'demo',
-          installation_type: 'above_ground',
-          connection_diameter_mm: 100,
-          nominal_pressure_kpa: 400.0,
-          measured_pressure_kpa: 320.0,
-          flow_lps: 12.5,
-          measurement_date: measuredAt,
-          measurement_method: 'synthetic_demo',
-          accessibility_status: 'open',
-          notes: 'SINTETIK DEMO: haqiqiy infratuzilma emas',
-        });
-      } else if (['water_pipeline', 'water_network', 'reservoir', 'pumping_station'].includes(category.id)) {
-        passportJson = JSON.stringify({
-          schema_version: 1,
-          diameter_mm: 250,
-          material: 'steel_demo',
-          length_m: 420,
-          pressure_kpa: 380.0,
-          capacity_m3: 1200,
-          notes: 'SINTETIK DEMO: haqiqiy infratuzilma emas',
-        });
-      } else if (category.id === 'electrical_cable' || category.id === 'substation') {
-        passportJson = JSON.stringify({
-          schema_version: 1,
-          voltage_kv: 10.0,
-          cable_type: 'demo_armored',
-          installation_method: 'underground',
-          notes: 'SINTETIK DEMO: haqiqiy infratuzilma emas',
-        });
-      } else if (category.id === 'gas_pipeline' || category.id === 'gas_valve') {
-        passportJson = JSON.stringify({
-          schema_version: 1,
-          diameter_mm: 150,
-          material: 'polyethylene_demo',
-          classification: 'medium_pressure',
-          notes: 'SINTETIK DEMO: haqiqiy infratuzilma emas',
-        });
-      } else {
-        passportJson = JSON.stringify({
-          schema_version: 1,
-          material: 'demo_composite',
-          notes: 'SINTETIK DEMO: haqiqiy infratuzilma emas',
-        });
-      }
-
-      const isPublic = category.id === 'emergency_water_source' || i % 5 === 0;
-      const lifecycle = i === 28 || i === 29 ? 'submitted' : 'published';
-      const numCode = String(i + 1).padStart(4, '0');
-      const numName = String(i + 1).padStart(2, '0');
-
+      const type = category.geometryTypesCsv.split(',')[0];
+      const vertices =
+        type === 'Point'
+          ? [{ lat, lon }]
+          : type === 'LineString'
+            ? [{ lat, lon }, { lat: lat + 0.045, lon: lon + 0.075 }]
+            : [
+                { lat, lon },
+                { lat, lon: lon + 0.06 },
+                { lat: lat + 0.05, lon: lon + 0.06 },
+                { lat: lat + 0.05, lon },
+              ];
       return {
         id: `demo-obj-${i + 1}`,
-        code: `DEMO-UZ-${numCode}`,
-        name: `SINTETIK DEMO — ${category.nameUz} ${numName}`,
+        code: '',
+        name: `SINTETIK DEMO — ${category.nameUz} ${String(i + 1).padStart(2, '0')}`,
         description: 'Faqat dastur sinovi uchun yaratilgan. Joylashuv haqiqiy infratuzilmani ko‘rsatmaydi.',
         categoryId: category.id,
         regionId: region.id,
-        districtId: `DEMO-${region.id}`,
-        geometryJson,
+        districtId: null,
+        geometryJson: GeoUtils.encodeGeoJson(type, vertices),
         operationalStatus: statuses[i % statuses.length],
-        lifecycle,
-        sensitivity: 'internal',
+        lifecycle: 'published',
+        sensitivity: 'public',
         version: 1,
-        passportJson,
-        accuracyM: 4.5,
+        passportJson: '{}',
+        accuracyM: null,
         updatedAt: isoUtcDaysAgo(i % 10),
         isSynthetic: true,
-        isPublicProjected: isPublic,
       };
     });
-  },
-
-  createDemoInspections(): InspectionEntity[] {
-    return [
-      {
-        id: 'insp-demo-1',
-        objectId: 'demo-obj-1',
-        inspectorName: 'Demo xodim A',
-        condition: 'good',
-        operationalStatus: 'working',
-        notes: 'SINTETIK DEMO: Gidrant bosimi me’yorda (320 kPa), kirish yo‘li ochiq.',
-        nextInspectionDate: '2026-12-15',
-        createdAt: isoUtcDaysAgo(3),
-      },
-      {
-        id: 'insp-demo-2',
-        objectId: 'demo-obj-17',
-        inspectorName: 'Demo xodim B',
-        condition: 'fair',
-        operationalStatus: 'under_maintenance',
-        notes: 'SINTETIK DEMO: Klapan muhri reja asosida almashtirilmoqda.',
-        nextInspectionDate: '2026-11-30',
-        createdAt: isoUtcDaysAgo(1),
-      },
-    ];
   },
 
   createDemoReports(): CitizenReportEntity[] {
@@ -283,7 +196,7 @@ export const SeedData = {
         id: 'notif-demo-1',
         userId: null,
         title: 'SINTETIK DEMO — Tizim tayyor',
-        body: 'Offline sinov bazasi 14 hudud, 16 kategoriya va 30 demo obyekt bilan yuklandi.',
+        body: 'Dastur sinov rejimida ishlayapti; haqiqiy ma’lumot kiritmang.',
         kind: 'system',
         readAt: null,
         createdAt: isoUtcDaysAgo(0),

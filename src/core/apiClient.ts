@@ -16,7 +16,7 @@ export class ApiError extends Error {
   }
 }
 
-function toApiError(status: number, body: unknown): ApiError {
+export function toApiError(status: number, body: unknown): ApiError {
   const detail = (body as { detail?: unknown } | null)?.detail;
   if (typeof detail === 'string') return new ApiError(status, `HTTP_${status}`, detail);
   if (Array.isArray(detail)) {
@@ -26,8 +26,19 @@ function toApiError(status: number, body: unknown): ApiError {
       .join(' ');
     return new ApiError(status, 'VALIDATION_ERROR', text);
   }
-  const { code, message } = (detail ?? {}) as { code?: string; message?: string };
-  return new ApiError(status, code ?? `HTTP_${status}`, message ?? '');
+  const { code, message, fields } = (detail ?? {}) as {
+    code?: string;
+    message?: string;
+    fields?: { field: string; message: string }[];
+  };
+  const fieldErrors = (fields ?? []).map((item) =>
+    [item.field, item.message.replace(/^Value error, /, '')].filter(Boolean).join(': ')
+  );
+  return new ApiError(
+    status,
+    code ?? `HTTP_${status}`,
+    [message, ...fieldErrors].filter(Boolean).join(' · ')
+  );
 }
 
 export async function callApi<T>(

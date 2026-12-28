@@ -17,7 +17,7 @@ import { stripAdminRoutes } from './core/adminRoutes';
 import { L10n } from './core/localization';
 import { getGoogleMapsApiKey } from './core/mapsConfig';
 import { useApp } from './context/AppContext';
-import { AppRoute } from './types/gis';
+import { AppRoute, canAccountEditObjects } from './types/gis';
 import { AdminLoginModal } from './components/AdminLoginModal';
 import { BrandLogo } from './components/BrandLogo';
 import { ErrorPanel } from './components/CommonComponents';
@@ -136,7 +136,9 @@ export const App: React.FC = () => {
       return [
         { id: 'map', route: { name: 'map' }, labelKey: 'map', Icon: MapIcon },
         { id: 'registry', route: { name: 'registry' }, labelKey: 'registry', Icon: ListChecks },
-        { id: 'objectForm', route: { name: 'objectForm', objectId: null }, labelKey: 'add', Icon: PlusSquare },
+        ...(canAccountEditObjects(state.account)
+          ? [{ id: 'objectForm', route: { name: 'objectForm' as const, objectId: null }, labelKey: 'add', Icon: PlusSquare }]
+          : []),
         { id: 'inspections', route: { name: 'inspections' }, labelKey: 'inspections', Icon: ClipboardCheck },
         { id: 'profile', route: { name: 'profile' }, labelKey: 'profile', Icon: User },
       ];
@@ -201,7 +203,10 @@ export const App: React.FC = () => {
       case 'auth':
         return (
           <AuthScreen
-            onAuthenticated={(next) => setHistory([next])}
+            onAuthenticated={(next) =>
+              // The registry loads first; by then the user may have opened another screen.
+              setHistory((prev) => (prev[prev.length - 1]?.name === 'auth' ? [next] : prev))
+            }
             onOpenPublicMap={() => setHistory([{ name: 'map' }])}
           />
         );
@@ -233,7 +238,7 @@ export const App: React.FC = () => {
       case 'routes':
         return <RoutesScreen onNavigate={navigateTo} />;
       case 'sync':
-        return <SyncScreen />;
+        return <SyncScreen onNavigate={navigateTo} />;
       case 'notifications':
         return <NotificationsScreen onNavigate={navigateTo} />;
       case 'profile':

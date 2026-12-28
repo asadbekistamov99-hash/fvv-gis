@@ -224,6 +224,5 @@ export function toGisRegistryItem(
     accuracyM: obj.accuracyM,
     updatedAt: obj.updatedAt,
     isSynthetic: obj.isSynthetic,
-    isPublicProjected: obj.isPublicProjected,
   };
 }

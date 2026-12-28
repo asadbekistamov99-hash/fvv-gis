@@ -1,7 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { UserAccountEntity, isNotificationVisibleTo } from '../types/gis';
-import { Repository, StoreSnapshot, findObjectWithQueuedEdits, loadStore, saveStore } from './repository';
+import { InfrastructureObjectEntity, SyncOperationEntity, UserAccountEntity, isNotificationVisibleTo } from '../types/gis';
+import {
+  Repository,
+  StoreSnapshot,
+  findObjectWithQueuedEdits,
+  loadStore,
+  migrateLocalRegistry,
+  nextQueuedEdit,
+  saveStore,
+} from './repository';
+import { applyPassportFields } from '../core/passportFields';
 
 // localStorage is absent in Node, so this yields the untouched demo seed.
 const seed = (): StoreSnapshot => loadStore();
@@ -12,25 +21,55 @@ function accountByPhone(store: StoreSnapshot, phone: string): UserAccountEntity 
   return account;
 }
 
-function save(
+const serverObject: InfrastructureObjectEntity = {
+  id: 'server-1',
+  code: 'S-1',
+  name: 'server name',
+  description: '',
+  categoryId: 'fire_hydrant',
+  regionId: 'UZ-TK',
+  districtId: 'D-1',
+  geometryJson: '{"type":"Point","coordinates":[69.2,41.3]}',
+  operationalStatus: 'working',
+  lifecycle: 'published',
+  sensitivity: 'internal',
+  version: 4,
+  passportJson: '{}',
+  accuracyM: null,
+  updatedAt: '',
+  isSynthetic: true,
+};
+
+const NONE: ReadonlySet<string> = new Set();
+
+function edit(
   store: StoreSnapshot,
   name: string,
-  { id = null, offline = true }: { id?: string | null; offline?: boolean } = {}
-) {
-  return Repository.saveInfrastructureObject(store, {
-    existingId: id,
-    code: 'T-1',
-    name,
-    description: '',
-    categoryId: 'fire_hydrant',
-    regionId: 'UZ-TK',
-    geometryJson: '{"type":"Point","coordinates":[69.2,41.3]}',
-    operationalStatus: 'working',
-    passportJson: '{"schema_version":1}',
-    accuracyM: null,
-    attachments: [],
-    isOffline: offline,
-  });
+  id: string | null = null,
+  objects: InfrastructureObjectEntity[] = [serverObject],
+  regionId = 'UZ-TK'
+): { next: StoreSnapshot; operation: SyncOperationEntity } {
+  const result = Repository.queueObjectEdit(
+    store,
+    objects,
+    {
+      existingId: id,
+      baseVersion: null,
+      code: 'T-1',
+      name,
+      description: '',
+      categoryId: 'fire_hydrant',
+      regionId,
+      geometryJson: serverObject.geometryJson,
+      operationalStatus: 'working',
+      passportJson: '{}',
+      accuracyM: null,
+      attachments: [{ filename: 'a.jpg', uriString: 'data:' }],
+    },
+    accountByPhone(store, '+998900000011')
+  );
+  assert.ok(result);
+  return result;
 }
 
 test('saveStore reports a refused write', () => {
@@ -63,13 +102,6 @@ test('records of a local account follow its phone number to the server account',
   assert.deepEqual(Repository.adoptLocalRecords(adopted, stranger).reports, adopted.reports);
 });
 
-test('synchronizing does not extend the operational lease by itself', () => {
-  const store = seed();
-  const employee = accountByPhone(store, '+998900000011');
-  const { next } = Repository.synchronizeQueue(store, employee, true);
-  assert.equal(next.preferences.leaseExpiresAtMs, store.preferences.leaseExpiresAtMs);
-});
-
 test('notifications reach only their audience', () => {
   const store = seed();
   const citizen = accountByPhone(store, '+998900000001');
@@ -86,40 +118,112 @@ test('notifications reach only their audience', () => {
   assert.equal(marked.find((n) => n.userId === employee.id)?.readAt, null);
 });
 
-test('an object created offline can be opened, edited and synchronized once', () => {
-  const store = seed();
-  const employee = accountByPhone(store, '+998900000011');
-  const created = save(store, 'first');
-  assert.equal(findObjectWithQueuedEdits(created.next, created.resultId)?.name, 'first');
+test('an object created offline can be reopened and corrected before it is sent once', () => {
+  const first = edit(seed(), 'first');
+  const id = first.operation.objectId;
+  assert.ok(id);
+  assert.equal(findObjectWithQueuedEdits([], first.next.syncQueue, id)?.name, 'first');
 
-  const edited = save(created.next, 'second', { id: created.resultId });
-  assert.equal(edited.resultId, created.resultId);
-  assert.equal(edited.next.syncQueue.length, 1);
+  const second = edit(first.next, 'second', id);
+  assert.equal(second.next.syncQueue.length, 1);
+  assert.equal(second.operation.action, 'create');
 
-  const { next, result } = Repository.synchronizeQueue(edited.next, employee);
-  assert.deepEqual(result, { pushedReports: 0, pushedInfrastructure: 1, conflicts: 0 });
-  assert.equal(next.infrastructure.length, store.infrastructure.length + 1);
-  assert.equal(next.infrastructure.find((o) => o.id === created.resultId)?.name, 'second');
+  const saved = { ...serverObject, id: 'server-2', version: 1 };
+  const settled = Repository.settleEdit(second.next, second.operation, saved);
+  assert.equal(settled.syncQueue.length, 0);
+  assert.equal(settled.syncedIds[id], 'server-2');
+  assert.ok(settled.attachments.every((att) => att.objectId === 'server-2'));
+  // A form still open under the local id edits the object the server created.
+  assert.equal(edit(settled, 'third', id, [saved]).operation.objectId, 'server-2');
 });
 
-test('repeated offline edits do not conflict with each other or unpublish the object', () => {
-  const store = seed();
-  const employee = accountByPhone(store, '+998900000011');
-  const target = store.infrastructure.find((o) => o.isPublicProjected && o.lifecycle === 'published');
-  assert.ok(target);
-  const twice = save(save(store, 'a', { id: target.id }).next, 'b', { id: target.id }).next;
-  const { next, result } = Repository.synchronizeQueue(twice, employee);
-  assert.equal(result.conflicts, 0);
-  const synced = next.infrastructure.find((o) => o.id === target.id);
-  assert.equal(synced?.name, 'b');
-  assert.equal(synced?.isPublicProjected, true);
+test('a save follows an edit whose answer was lost instead of replacing it', () => {
+  const first = edit(seed(), 'first');
+  const id = first.operation.objectId;
+  const attempted = Repository.markEditAttempted(first.next, first.operation.operationId);
+  const second = edit(attempted, 'second', id);
+  const account = accountByPhone(second.next, '+998900000011');
+  assert.equal(second.next.syncQueue.length, 2);
+  assert.equal(
+    nextQueuedEdit(second.next.syncQueue, account, NONE)?.operationId,
+    first.operation.operationId
+  );
+  assert.equal(
+    nextQueuedEdit(second.next.syncQueue, account, new Set([first.operation.operationId])),
+    null
+  );
+
+  const settled = Repository.settleEdit(second.next, first.operation, { ...serverObject, version: 1 });
+  const [rest] = settled.syncQueue;
+  assert.deepEqual([rest.action, rest.objectId, rest.expectedVersion], ['update', 'server-1', 1]);
+
+  const refused = Repository.refuseEdit(second.next, first.operation, 'x', null);
+  assert.deepEqual(refused.syncQueue.map((op) => [op.action, op.status]), [['create', 'pending']]);
 });
 
-test('an online save replaces the queued edit of the same object', () => {
-  const created = save(seed(), 'queued');
-  const online = save(created.next, 'online', { id: created.resultId, offline: false });
-  assert.equal(online.next.syncQueue.length, 0);
-  assert.equal(online.next.infrastructure[0].id, created.resultId);
+test('repeated offline edits keep the version the user started from', () => {
+  const first = edit(seed(), 'a', serverObject.id);
+  const newer = [{ ...serverObject, version: 9 }];
+  const second = edit(first.next, 'b', serverObject.id, newer);
+  assert.equal(second.next.syncQueue.length, 1);
+  assert.equal(second.operation.expectedVersion, 4);
+});
+
+test('a version conflict shows the server copy until the user keeps or discards the edit', () => {
+  const { next, operation } = edit(seed(), 'mine', serverObject.id);
+  const refused = Repository.refuseEdit(next, operation, '409', 6);
+  assert.equal(
+    findObjectWithQueuedEdits([serverObject], refused.syncQueue, serverObject.id)?.name,
+    'server name'
+  );
+  const [retried] = Repository.retryEdit(refused, [serverObject], operation.operationId).syncQueue;
+  assert.deepEqual([retried.status, retried.expectedVersion], ['pending', 6]);
+  assert.notEqual(retried.operationId, operation.operationId);
+  assert.equal(Repository.discardEdit(refused, operation.operationId).syncQueue.length, 0);
+});
+
+test('an edit is sent only by its author', () => {
+  const { next } = edit(seed(), 'mine');
+  const colleague = accountByPhone(next, '+998900000012');
+  assert.equal(nextQueuedEdit(next.syncQueue, colleague, NONE), null);
+});
+
+test('a district is dropped when the object moves to another region', () => {
+  const district = (regionId: string) =>
+    JSON.parse(edit(seed(), 'x', serverObject.id, [serverObject], regionId).operation.payloadJson)
+      .district_id;
+  assert.equal(district('UZ-TK'), 'D-1');
+  assert.equal(district('UZ-SA'), null);
+});
+
+test('objects of the old local registry become queued creations', () => {
+  const local = { ...serverObject, id: 'obj-1', passportJson: '{"schema_version":1,"owner_org":"X"}' };
+  const migrated = migrateLocalRegistry({
+    infrastructure: [local, { ...serverObject, id: 'demo-obj-1' }, { ...serverObject, id: 'emg-1' }],
+    syncQueue: [],
+  });
+  assert.deepEqual(migrated.infrastructure, []);
+  assert.deepEqual(migrated.incidents?.map((o) => o.id), ['emg-1']);
+  assert.deepEqual(migrated.syncQueue?.map((op) => [op.action, op.objectId]), [['create', 'obj-1']]);
+  assert.deepEqual(JSON.parse(migrated.syncQueue?.[0].payloadJson ?? '').passport, {
+    notes: 'owner_org: X',
+  });
+});
+
+test('passport values the form did not change are sent back exactly', () => {
+  const passport = {
+    measurement_date: '2026-10-15T08:30:00Z',
+    flow_lps: 12.5,
+    material: 'steel',
+    extensions: {},
+    hydrant_type: 'k',
+  };
+  const texts = { measurement_date: '2026-10-15', flow_lps: '13', material: '' };
+  assert.deepEqual(applyPassportFields(passport, 'fire_hydrant', texts), {
+    ...passport,
+    flow_lps: 13,
+    material: null,
+  });
 });
 
 test('an emergency pin keeps only a measured accuracy', () => {

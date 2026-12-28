@@ -16,7 +16,11 @@ export const InspectionsScreen: React.FC<{ onNavigate: (route: AppRoute) => void
   const { state, allObjects, getInspectionsForObject, addInspection } = useApp();
   const locale = state.locale;
 
-  const [selectedObjectId, setSelectedObjectId] = useState<string>(allObjects[0]?.id ?? '');
+  const [chosenObjectId, setSelectedObjectId] = useState('');
+  // The registry can load or change after this screen has opened.
+  const selectedObjectId = allObjects.some((o) => o.id === chosenObjectId)
+    ? chosenObjectId
+    : allObjects[0]?.id ?? '';
   const [modalOpen, setModalOpen] = useState(false);
   const [condition, setCondition] = useState('good');
   const [operationalStatus, setOperationalStatus] = useState('working');

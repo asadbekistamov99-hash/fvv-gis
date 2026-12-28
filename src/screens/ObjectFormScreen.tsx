@@ -11,56 +11,19 @@ import {
   Trash2,
 } from 'lucide-react';
 import { GeoUtils, allGeometryPoints, localizedCategoryName, localizedRegionName } from '../core/geoUtils';
+import {
+  applyPassportFields,
+  parsePassport,
+  passportFieldText,
+  passportFieldsFor,
+} from '../core/passportFields';
 import { readAttachmentFile } from '../core/attachmentFile';
 import { requestBrowserGpsFix } from '../core/locationHelper';
 import { L10n } from '../core/localization';
 import { useApp } from '../context/AppContext';
-import { AppRoute, GeoPoint, MapViewport } from '../types/gis';
+import { AppRoute, GeoPoint, InfrastructureObjectEntity, MapViewport, canAccountEditObjects } from '../types/gis';
 import { DataRowView, SectionCard } from '../components/CommonComponents';
 import { UzbekistanGisCanvas } from '../components/UzbekistanGisCanvas';
-
-interface TechnicalFieldDef {
-  key: string;
-  labelUz: string;
-  labelRu: string;
-  labelEn: string;
-  placeholder?: string;
-}
-
-const TECHNICAL_FIELDS_BY_CATEGORY: Record<string, TechnicalFieldDef[]> = {
-  fire_hydrant: [
-    { key: 'measured_pressure_kpa', labelUz: 'O‘lchangan bosim (kPa)', labelRu: 'Давление (кПа)', labelEn: 'Measured pressure (kPa)', placeholder: '420' },
-    { key: 'flow_lps', labelUz: 'Suv sarfi (L/s)', labelRu: 'Расход воды (л/с)', labelEn: 'Water flow (L/s)', placeholder: '28' },
-    { key: 'measurement_date', labelUz: 'O‘lchov sanasi (YYYY-MM-DD)', labelRu: 'Дата измерения', labelEn: 'Measurement date', placeholder: '2026-10-15' },
-    { key: 'pipe_diameter_mm', labelUz: 'Quvur diametri (mm)', labelRu: 'Диаметр трубы (мм)', labelEn: 'Pipe diameter (mm)', placeholder: '150' },
-  ],
-  water_reservoir: [
-    { key: 'capacity_m3', labelUz: 'Sig‘imi (m³)', labelRu: 'Объём (м³)', labelEn: 'Capacity (m³)', placeholder: '1500' },
-    { key: 'measured_pressure_kpa', labelUz: 'Bosim (kPa)', labelRu: 'Давление (кПа)', labelEn: 'Pressure (kPa)', placeholder: '310' },
-    { key: 'measurement_date', labelUz: 'O‘lchov sanasi', labelRu: 'Дата измерения', labelEn: 'Measurement date', placeholder: '2026-10-15' },
-  ],
-  pumping_station: [
-    { key: 'pump_count', labelUz: 'Nasoslar soni', labelRu: 'Число насосов', labelEn: 'Pump count', placeholder: '3' },
-    { key: 'flow_lps', labelUz: 'Umumiy sarf (L/s)', labelRu: 'Общий расход (л/с)', labelEn: 'Total flow (L/s)', placeholder: '95' },
-    { key: 'measured_pressure_kpa', labelUz: 'Chiqish bosimi (kPa)', labelRu: 'Выходное давление (кПа)', labelEn: 'Outlet pressure (kPa)', placeholder: '480' },
-    { key: 'measurement_date', labelUz: 'O‘lchov sanasi', labelRu: 'Дата измерения', labelEn: 'Measurement date', placeholder: '2026-10-15' },
-  ],
-  gas_pipeline: [
-    { key: 'measured_pressure_kpa', labelUz: 'Quvur bosimi (kPa)', labelRu: 'Давление газа (кПа)', labelEn: 'Line pressure (kPa)', placeholder: '300' },
-    { key: 'pipe_diameter_mm', labelUz: 'Quvur diametri (mm)', labelRu: 'Диаметр (мм)', labelEn: 'Diameter (mm)', placeholder: '219' },
-    { key: 'measurement_date', labelUz: 'Tekshiruv sanasi', labelRu: 'Дата замера', labelEn: 'Measurement date', placeholder: '2026-10-15' },
-  ],
-  substation: [
-    { key: 'voltage_kv', labelUz: 'Kuchlanish (kV)', labelRu: 'Напряжение (кВ)', labelEn: 'Voltage (kV)', placeholder: '35/10' },
-    { key: 'transformer_mva', labelUz: 'Transformator quvvati (MVA)', labelRu: 'Мощность (МВА)', labelEn: 'Capacity (MVA)', placeholder: '16' },
-  ],
-};
-
-const DEFAULT_TECHNICAL_FIELDS: TechnicalFieldDef[] = [
-  { key: 'owner_org', labelUz: 'Balansda saqlovchi', labelRu: 'Балансодержатель', labelEn: 'Operator / Owner' },
-  { key: 'measured_pressure_kpa', labelUz: 'Bosim (kPa)', labelRu: 'Давление (кПа)', labelEn: 'Pressure (kPa)' },
-  { key: 'measurement_date', labelUz: 'O‘lchov sanasi', labelRu: 'Дата измерения', labelEn: 'Measurement date' },
-];
 
 export const ObjectFormScreen: React.FC<{
   objectId: string | null;
@@ -96,6 +59,15 @@ export const ObjectFormScreen: React.FC<{
   const [accuracyM, setAccuracyM] = useState<number | null>(null);
   const [techFields, setTechFields] = useState<Record<string, string>>({});
   const [attachments, setAttachments] = useState<{ filename: string; uriString: string }[]>([]);
+  const [saving, setSaving] = useState(false);
+  // Set once a save was refused: the next one corrects that queued edit instead of adding another.
+  const [refusedId, setRefusedId] = useState<string | null>(null);
+  /** The object as it was when the form opened; it can change in the registry in the meantime. */
+  const [loaded, setLoaded] = useState<{
+    object: InfrastructureObjectEntity;
+    vertices: GeoPoint[];
+    geomType: string;
+  } | null>(null);
   const [pickerViewport, setPickerViewport] = useState<MapViewport>({
     centerLat: 41.31,
     centerLon: 69.27,
@@ -106,8 +78,10 @@ export const ObjectFormScreen: React.FC<{
   const loadedDraftIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (loadedDraftIdRef.current === draftId) return;
-    loadedDraftIdRef.current = draftId;
     const rawDraft = getDraft(draftId);
+    // The registry may still be loading.
+    if (objectId && !existingObj && !rawDraft) return;
+    loadedDraftIdRef.current = draftId;
     if (rawDraft && !existingObj) {
       try {
         const d = JSON.parse(rawDraft) as Record<string, unknown>;
@@ -144,9 +118,14 @@ export const ObjectFormScreen: React.FC<{
       setOperationalStatus(existingObj.operationalStatus);
       setAccuracyM(existingObj.accuracyM);
       const parsed = GeoUtils.parseGeoJson(existingObj.geometryJson);
-      if (parsed) {
+      if (!parsed) {
+        setLoaded({ object: existingObj, vertices, geomType });
+      } else {
         setGeomType(parsed.type);
-        const pts = allGeometryPoints(parsed);
+        let pts = allGeometryPoints(parsed);
+        // The closing point of a ring is added again on saving.
+        if (parsed.type === 'Polygon') pts = pts.slice(0, parsed.rings[0].length - 1);
+        setLoaded({ object: existingObj, vertices: pts, geomType: parsed.type });
         if (pts.length > 0) {
           setVertices(pts);
           setLatInput(pts[0].lat.toFixed(5));
@@ -154,22 +133,35 @@ export const ObjectFormScreen: React.FC<{
           setPickerViewport({ centerLat: pts[0].lat, centerLon: pts[0].lon, zoom: 7.5 });
         }
       }
-      try {
-        const parsedPass = JSON.parse(existingObj.passportJson) as Record<string, unknown>;
-        const nextTech: Record<string, string> = {};
-        for (const [k, v] of Object.entries(parsedPass)) {
-          if (k !== 'schema_version' && v !== null && v !== undefined) {
-            nextTech[k] = String(v);
-          }
-        }
-        setTechFields(nextTech);
-      } catch {
-        setTechFields({});
-      }
+      const passport = parsePassport(existingObj.passportJson);
+      setTechFields(
+        Object.fromEntries(
+          passportFieldsFor(existingObj.categoryId).map((field) => [
+            field.key,
+            passportFieldText(field, passport[field.key]),
+          ])
+        )
+      );
     }
-  }, [existingObj, draftId, getDraft]);
+  }, [existingObj, draftId, geomType, getDraft, objectId, vertices]);
 
-  const activeTechFieldDefs = TECHNICAL_FIELDS_BY_CATEGORY[categoryId] ?? DEFAULT_TECHNICAL_FIELDS;
+  const activeTechFieldDefs = passportFieldsFor(categoryId);
+
+  // The server accepts only the geometry types of the category; an existing type stays selectable.
+  const categoryTypes = categories.find((c) => c.id === categoryId)?.geometryTypesCsv.split(',');
+  const geometryTypes = (['Point', 'LineString', 'Polygon'] as const).filter(
+    (t) => t === geomType || !categoryTypes || categoryTypes.includes(t)
+  );
+  const minVertices = geomType === 'Polygon' ? 3 : geomType === 'LineString' ? 2 : 1;
+
+  const handleCategoryChange = (nextId: string) => {
+    setCategoryId(nextId);
+    const types = categories.find((c) => c.id === nextId)?.geometryTypesCsv.split(',') ?? [];
+    if (types.length > 0 && !types.includes(geomType)) {
+      setGeomType(types[0] as typeof geomType);
+      if (types[0] === 'Point') setVertices((prev) => prev.slice(0, 1));
+    }
+  };
 
   const previewMarker = useMemo(() => {
     if (geomType === 'Point') {
@@ -185,7 +177,7 @@ export const ObjectFormScreen: React.FC<{
     return GeoUtils.encodeGeoJson('Point', [vertices[0] ?? { lat: 41.31, lon: 69.27 }]);
   }, [geomType, vertices]);
 
-  if (!state.isEmployee) {
+  if (!canAccountEditObjects(state.account)) {
     return (
       <div className="flex-1 h-full flex flex-col items-center justify-center p-6 text-center gap-4">
         <Lock className="w-12 h-12 text-[var(--primary)]" />
@@ -263,40 +255,54 @@ export const ObjectFormScreen: React.FC<{
     e.target.value = '';
   };
 
-  const handleFinalSave = () => {
-    const finalCode = code.trim() || `FVV-${Date.now().toString().slice(-5)}`;
-    const finalName = name.trim() || 'Infratuzilma obyekti';
-    const passportObj: Record<string, unknown> = { schema_version: 1 };
-    for (const [k, v] of Object.entries(techFields)) {
-      if (v.trim().length > 0) {
-        const num = Number(v);
-        passportObj[k] = Number.isFinite(num) && !k.includes('date') && v.trim() !== '' ? num : v.trim();
-      }
+  const handleFinalSave = async () => {
+    if (objectId && loadedDraftIdRef.current !== draftId) {
+      showMessage(L10n.text(locale, 'objectUnavailableMsg'));
+      return;
     }
-    const res = saveInfrastructureObject({
-      existingId: objectId,
-      code: finalCode,
-      name: finalName,
+    if (vertices.length < minVertices) {
+      showMessage(L10n.text(locale, 'geometryIncompleteMsg'));
+      setStep(1);
+      return;
+    }
+    const passport = applyPassportFields(
+      loaded?.object.categoryId === categoryId ? parsePassport(loaded.object.passportJson) : {},
+      categoryId,
+      techFields
+    );
+    setSaving(true);
+    const res = await saveInfrastructureObject({
+      existingId: refusedId ?? objectId,
+      baseVersion: loaded?.object.version ?? null,
+      code: code.trim() || `FVV-${Date.now().toString().slice(-5)}`,
+      name: name.trim() || 'Infratuzilma obyekti',
       description: description.trim(),
       categoryId,
       regionId,
-      geometryJson: previewMarker,
+      geometryJson:
+        loaded && vertices === loaded.vertices && geomType === loaded.geomType
+          ? loaded.object.geometryJson
+          : previewMarker,
       operationalStatus,
-      passportJson: JSON.stringify(passportObj),
+      passportJson: JSON.stringify(passport),
       accuracyM,
       attachments,
     });
+    setSaving(false);
     if (!res) return;
-    showMessage(
-      res.queued
-        ? L10n.text(locale, 'queued_offline')
-        : `${L10n.text(locale, 'save')}: ${finalCode}`
-    );
-    onDone(res.resultId);
+    if (res.status === 'refused') {
+      // The reason is on screen; the files are already kept with the queued edit.
+      setRefusedId(res.objectId);
+      setAttachments([]);
+      return;
+    }
+    if (res.status === 'queued') showMessage(L10n.text(locale, 'queued_offline'));
+    if (res.status === 'saved') showMessage(`${L10n.text(locale, 'save')}: ${code.trim()}`);
+    onDone(res.objectId);
   };
 
   const canProceed =
-    step !== 2 || (code.trim().length > 0 && name.trim().length > 0);
+    step === 1 ? vertices.length >= minVertices : step !== 2 || (code.trim().length > 0 && name.trim().length > 0);
 
   return (
     <div className="max-w-3xl mx-auto p-4 sm:p-6 space-y-4">
@@ -344,7 +350,7 @@ export const ObjectFormScreen: React.FC<{
               </label>
               <select
                 value={categoryId}
-                onChange={(e) => setCategoryId(e.target.value)}
+                onChange={(e) => handleCategoryChange(e.target.value)}
                 data-testid="form_category_select"
                 className="w-full h-11 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3 text-sm text-[var(--ink)]"
               >
@@ -386,7 +392,7 @@ export const ObjectFormScreen: React.FC<{
         <SectionCard title={L10n.text(locale, 'geometry')}>
           <div className="space-y-3.5">
             <div className="flex flex-wrap gap-2">
-              {(['Point', 'LineString', 'Polygon'] as const).map((t) => {
+              {geometryTypes.map((t) => {
                 const labelKey = t === 'Point' ? 'point' : t === 'LineString' ? 'line' : 'polygon';
                 const active = geomType === t;
                 return (
@@ -593,7 +599,10 @@ export const ObjectFormScreen: React.FC<{
                   {L10n.pick(locale, field.labelUz, field.labelRu, field.labelEn)}
                 </label>
                 <input
-                  type="text"
+                  type={field.kind === 'datetime' ? 'date' : field.kind}
+                  min={field.kind === 'number' ? 0 : undefined}
+                  step={field.kind === 'number' ? 'any' : undefined}
+                  data-testid={`form_passport_${field.key}`}
                   value={techFields[field.key] ?? ''}
                   placeholder={field.placeholder ?? ''}
                   onChange={(e) =>
@@ -636,6 +645,9 @@ export const ObjectFormScreen: React.FC<{
               </label>
             </div>
 
+            <p className="text-[11px] text-[var(--ink-muted)]">
+              {L10n.text(locale, 'attachmentsLocalHint')}
+            </p>
             {attachments.length === 0 ? (
               <p className="text-xs text-[var(--ink-muted)]">{L10n.text(locale, 'empty')}</p>
             ) : (
@@ -719,9 +731,10 @@ export const ObjectFormScreen: React.FC<{
         ) : (
           <button
             type="button"
-            onClick={handleFinalSave}
+            onClick={() => void handleFinalSave()}
+            disabled={saving}
             data-testid="form_submit_save_button"
-            className="h-12 px-6 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-sm font-bold inline-flex items-center gap-2 hover:opacity-95 cursor-pointer"
+            className="h-12 px-6 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-sm font-bold inline-flex items-center gap-2 hover:opacity-95 cursor-pointer disabled:opacity-45"
           >
             <Check className="w-4 h-4" />
             <span>{L10n.text(locale, 'save')}</span>
