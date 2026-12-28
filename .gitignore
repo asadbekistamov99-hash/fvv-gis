@@ -18,7 +18,17 @@ captures/
 !debug.keystore
 google-services.json
 .env
+.env.*
+!.env.example
+!.env.*.example
 .secrets/
 *.log
 node_modules/
 /dist/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+/data/
+/backups/
+/services/api/var/
