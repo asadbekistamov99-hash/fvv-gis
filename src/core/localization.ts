@@ -733,6 +733,31 @@ const STRINGS: Record<string, Record<AppLocale, string>> = {
     en: 'Powered by Google Maps Platform (Satellite Hybrid, Live Traffic, Transit, Bicycling & Street View 360°) with automatic offline fallback.',
   },
   liveTrafficLabel: { uz: 'Jonli trafik', ru: 'Пробки онлайн', en: 'Live traffic' },
+  emergencySignInHint: {
+    uz: 'Xabar yuborish uchun tizimga kiring. Xavf bo‘lsa, kutmasdan 112 ga qo‘ng‘iroq qiling.',
+    ru: 'Чтобы отправить сообщение, войдите. При опасности сразу звоните 112.',
+    en: 'Sign in to send a report. If there is danger, call 112 right away.',
+  },
+  photoRefusedMsg: {
+    uz: 'Ayrim rasmlar qabul qilinmadi. JPEG yoki PNG formatidan foydalaning.',
+    ru: 'Некоторые фото не приняты. Используйте формат JPEG или PNG.',
+    en: 'Some photos were not accepted. Use JPEG or PNG.',
+  },
+  reportFiles: { uz: 'Fayllar', ru: 'Файлы', en: 'Files' },
+  reportNoFiles: { uz: 'Fayl biriktirilmagan', ru: 'Файлов нет', en: 'No files attached' },
+  fileScanning: { uz: 'xavfsizlik tekshiruvida', ru: 'проверяется', en: 'awaiting safety check' },
+  fileRejected: { uz: 'xavfli deb topildi', ru: 'признан опасным', en: 'found unsafe' },
+  reportWritten: { uz: 'Yozilgan', ru: 'Написано', en: 'Written' },
+  reportUpdatedTitle: {
+    uz: 'Murojaat holati yangilandi',
+    ru: 'Статус обращения обновлён',
+    en: 'Report status updated',
+  },
+  reportUpdatedBody: {
+    uz: 'O‘zgarishni «Murojaatlarim» bo‘limida ko‘ring.',
+    ru: 'Смотрите изменения в разделе «Мои обращения».',
+    en: 'See the change under your reports.',
+  },
   objectUnavailableMsg: {
     uz: 'Obyekt topilmadi yoki unga ruxsatingiz yo‘q.',
     ru: 'Объект не найден или у вас нет к нему доступа.',

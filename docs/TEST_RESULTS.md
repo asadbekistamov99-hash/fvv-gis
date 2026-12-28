@@ -11,11 +11,17 @@ The FastAPI/PostGIS backend was restored from Git history. The Flutter app and t
 - Not exercised: Eskiz SMS, Firebase, S3, ClamAV, Martin, OSRM, backup/restore, production TLS.
 - Web sign-in, roles, profile and employee applications use this API; checked in a browser against a development server.
 
+## Citizen reports and notifications on the backend — 2026-12-28 UTC
+
+- Migration **0003** adds the staff answer and the time of writing to reports; `alembic check` found no pending changes. API suite: **72 passed**. Web app: type check and lint clean, **27 tests passed**, production build succeeded.
+- Browser checks against a development server: a citizen's report with a photo reached the admin panel; the answer and a notification reached the citizen; an emergency pin written offline was registered once although the first answer was lost; an interrupted photo upload resumed; a refused report stayed in the form; a guest was sent to sign in; an old local report was sent under its author; personal data left the device on sign-out. The registry checks below were repeated.
+- A photo download was checked after marking the file clean by hand in the test database. ClamAV, push messages and SMS were not exercised.
+
 ## Web registry on the backend — 2026-12-28 UTC
 
 - API suite: **71 passed** (PostgreSQL 16). Web app: type check and lint clean, **23 tests passed**, production build succeeded.
 - Browser checks against a development server: create, edit, return with a reason, correct and publish; an author cannot approve their own object; offline create and edit sent once; an answer lost in transit did not create a duplicate; version conflict kept or discarded; a duplicate code corrected in the form; review from the admin panel; offline copy after a reload, hidden once the operational grant expires and removed on sign-out; old local objects sent to the server.
-- Reports, emergency pins, inspections, attachments, routes and notifications are still local to the browser. No deployed server or Android build was checked.
+- Inspections, object attachments and routes are still local to the browser. No deployed server or Android build was checked.
 
 Only executed checks are recorded as successful. Source files, deployment configuration, and expected artifact paths do not prove a running integration or a successful Android build.
 

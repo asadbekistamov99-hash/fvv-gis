@@ -4,7 +4,6 @@ import {
   ApprovedRouteEntity,
   CategoryEntity,
   CitizenReportEntity,
-  EmergencySubmissionResult,
   GeoBounds,
   GeoPoint,
   GisRegistryItem,
@@ -17,11 +16,12 @@ import {
   UserAccountEntity,
   isAccountAdmin,
   isAccountEmployee,
-  isLocalIncident,
+  isIncident,
   isOwnOperation,
   isNotificationVisibleTo,
 } from '../types/gis';
 import { toGisRegistryItem } from '../core/geoUtils';
+import { reportNumber, toIncident } from '../core/reports';
 import { AuthSession, adminSession, userSession } from '../core/authSession';
 import { ApiError } from '../core/apiClient';
 import { L10n, apiErrorText } from '../core/localization';
@@ -35,18 +35,32 @@ import {
   submitForReview,
 } from '../data/registryApi';
 import {
+  loadManagedReports,
+  loadMyReports,
+  loadNotifications,
+  markNotificationRead as sendNotificationRead,
+  sendReport,
+  updateReport,
+  uploadReportFile,
+} from '../data/reportsApi';
+import {
   ObjectEditParams,
+  ReportParams,
   Repository,
   StoreSnapshot,
   findObjectWithQueuedEdits,
+  isReportOperation,
   loadStore,
   nextQueuedEdit,
+  nextQueuedReport,
+  queuedReports,
   saveStore,
 } from '../data/repository';
 
-/** How often edits that could not be sent are tried again while the device is online. */
-const RETRY_INTERVAL_MS = 60_000;
+/** How often unsent work is tried again and new notifications are looked for while online. */
+const POLL_INTERVAL_MS = 60_000;
 const NO_OBJECTS: InfrastructureObjectEntity[] = [];
+const NO_REPORTS: CitizenReportEntity[] = [];
 
 export type SaveObjectResult =
   | { status: 'saved' | 'queued' | 'conflict'; objectId: string }
@@ -59,6 +73,24 @@ interface PushReport {
   refused: Map<string, { error: ApiError; serverVersion: number | null }>;
   /** Why the rest of the queue was not sent. */
   error: unknown;
+}
+
+interface ReportPushResult {
+  sent: Map<string, CitizenReportEntity>;
+  refused: Map<string, ApiError>;
+  photosRefused: number;
+  /** Why the rest of the queue was not sent. */
+  error: unknown;
+}
+
+/** Runs the given requests one at a time, so a slow list cannot overwrite a newer saved record. */
+function useSerialQueue() {
+  const lastRef = useRef<Promise<unknown>>(Promise.resolve());
+  return useCallback(<T,>(run: () => Promise<T>): Promise<T> => {
+    const result = lastRef.current.then(run);
+    lastRef.current = result.catch(() => undefined);
+    return result;
+  }, []);
 }
 
 /** The session whose registry is in use. Read at call time: it can change while a request is running. */
@@ -91,8 +123,10 @@ interface AppContextValue {
   categories: CategoryEntity[];
   allObjects: InfrastructureObjectEntity[];
   mapMarkers: GisRegistryItem[];
+  /** The user's own reports, with those not sent yet first. */
   myReports: CitizenReportEntity[];
-  allReports: CitizenReportEntity[];
+  /** What the admin panel may triage. */
+  managedReports: CitizenReportEntity[];
   approvedRoutes: ApprovedRouteEntity[];
   syncQueue: SyncOperationEntity[];
   notifications: NotificationEntity[];
@@ -129,25 +163,10 @@ interface AppContextValue {
     nextDate: string | null
   ) => void;
 
-  submitCitizenReport: (
-    category: string,
-    description: string,
-    regionId: string,
-    location: GeoPoint | null,
-    attachmentCount: number,
-    onDone: (report: CitizenReportEntity) => void
-  ) => void;
-
-  submitEmergencyIncident: (
-    pinLocation: GeoPoint,
-    currentUserLocation: GeoPoint | null,
-    categoryId: string,
-    hazardTitle: string,
-    notes: string,
-    regionId: string,
-    pinAccuracyM: number | null,
-    onDone: (result: EmergencySubmissionResult) => void
-  ) => void;
+  /** Null when the report was not accepted; the reason has then been shown. */
+  submitReport: (
+    params: ReportParams
+  ) => Promise<{ status: 'sent' | 'queued'; reportId: string } | null>;
 
   requestRoute: (
     objectId: string,
@@ -178,7 +197,7 @@ interface AppContextValue {
   deleteOfflineArea: (areaId: number, onDeleted: () => void) => void;
 
   lockAdminPanel: () => void;
-  updateCitizenReportStatus: (reportId: string, status: string, resolution?: string | null) => void;
+  updateCitizenReportStatus: (reportId: string, status: string, resolution: string | null) => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -226,6 +245,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // The admin's registry can be wider than the user's, so like the admin session it is never stored.
   const [adminObjects, setAdminObjects] = useState(NO_OBJECTS);
   const adminObjectsRef = useRef(adminObjects);
+  const [managedReports, setManagedReports] = useState(NO_REPORTS);
 
   const currentObjects = useCallback(
     (session: AuthSession): InfrastructureObjectEntity[] => {
@@ -259,13 +279,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [currentObjects, replaceObjects]
   );
 
-  /** Registry requests run one at a time, so a slow list cannot overwrite a newer saved object. */
-  const registryQueueRef = useRef<Promise<unknown>>(Promise.resolve());
-  const exclusively = useCallback(<T,>(run: () => Promise<T>): Promise<T> => {
-    const result = registryQueueRef.current.then(run);
-    registryQueueRef.current = result.catch(() => undefined);
-    return result;
-  }, []);
+  const exclusively = useSerialQueue();
+  const oneReportRequest = useSerialQueue();
 
   // Sync dark theme class & html lang attribute
   useEffect(() => {
@@ -323,10 +338,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   }, [registryOwnerId, updateStore]);
 
+  // So do the user's own reports and notifications.
+  const personalOwnerId = userAccount?.id ?? null;
+  useEffect(() => {
+    updateStore((prev) =>
+      prev.personalOwnerId === personalOwnerId
+        ? prev
+        : { ...prev, reports: [], inbox: [], personalOwnerId }
+    );
+  }, [personalOwnerId, updateStore]);
+
   useEffect(() => {
     if (adminUnlocked) return;
     adminObjectsRef.current = NO_OBJECTS;
     setAdminObjects(NO_OBJECTS);
+    setManagedReports(NO_REPORTS);
   }, [adminUnlocked]);
 
   const isEmployee = isAccountEmployee(account);
@@ -408,19 +434,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       : NO_OBJECTS;
   const allObjects = isLeaseValid ? registryObjects : NO_OBJECTS;
 
+  const personalReports =
+    userAccount && store.personalOwnerId === userAccount.id ? store.reports : NO_REPORTS;
+  const incidents = useMemo(
+    () => (adminUnlocked ? managedReports : personalReports).map(toIncident).filter((o) => o !== null),
+    [adminUnlocked, managedReports, personalReports]
+  );
+
   const mapMarkers = useMemo(() => {
-    const visible = isLeaseValid ? [...store.incidents, ...allObjects] : store.publicObjects;
+    const visible = isLeaseValid ? [...incidents, ...allObjects] : store.publicObjects;
     const regionsById = new Map(store.regions.map((r) => [r.id, r]));
     const categoriesById = new Map(store.categories.map((c) => [c.id, c]));
     return visible
       .map((obj) => toGisRegistryItem(obj, regionsById, categoriesById, store.preferences.locale))
       .filter((item): item is GisRegistryItem => item !== null);
-  }, [isLeaseValid, allObjects, store.incidents, store.publicObjects, store.regions, store.categories, store.preferences.locale]);
+  }, [isLeaseValid, allObjects, incidents, store.publicObjects, store.regions, store.categories, store.preferences.locale]);
 
   const myReports = useMemo(() => {
-    if (!account) return [];
-    return store.reports.filter((r) => r.userId === account.id);
-  }, [account, store.reports]);
+    if (!userAccount) return NO_REPORTS;
+    return [...queuedReports(store.syncQueue, userAccount), ...personalReports];
+  }, [personalReports, store.syncQueue, userAccount]);
 
   const clearMessage = useCallback(() => setMessage(null), []);
   const showMessage = useCallback((msg: string) => setMessage(msg), []);
@@ -531,6 +564,85 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [exclusively, mergeObject, updateStore]
   );
 
+  /** Sends the user's queued reports and their photos, oldest first. */
+  const pushQueuedReports = useCallback(
+    (): Promise<ReportPushResult> =>
+      oneReportRequest(async () => {
+        const result: ReportPushResult = {
+          sent: new Map(),
+          refused: new Map(),
+          photosRefused: 0,
+          error: null,
+        };
+        const owner = userSession.getAccount();
+        const skipped = new Set<string>();
+        while (owner && userSession.getAccount()?.id === owner.id) {
+          const op = nextQueuedReport(storeRef.current.syncQueue, owner, skipped);
+          if (!op) break;
+          try {
+            if (op.action === 'upload') {
+              const photo = storeRef.current.attachments.find((a) => a.reportId === op.objectId);
+              if (!photo || !op.objectId) {
+                updateStore((prev) => Repository.discardEdit(prev, op.operationId));
+                continue;
+              }
+              if (!(await uploadReportFile(userSession, op.objectId, photo))) result.photosRefused++;
+              updateStore((prev) => Repository.removeAttachment(prev, photo.id));
+              continue;
+            }
+            const answer = await sendReport(userSession, op);
+            if (answer.ok) {
+              updateStore((prev) => Repository.settleReport(prev, op, answer.report));
+              result.sent.set(op.operationId, answer.report);
+            } else {
+              const text = apiErrorText(storeRef.current.preferences.locale, answer.error);
+              updateStore((prev) => Repository.refuseEdit(prev, op, text, null));
+              result.refused.set(op.operationId, answer.error);
+            }
+          } catch (err) {
+            result.error = err;
+            if (!(err instanceof ApiError) || err.status !== 500) break;
+            skipped.add(op.operationId);
+          }
+        }
+        return result;
+      }),
+    [oneReportRequest, updateStore]
+  );
+
+  const refreshPersonalData = useCallback(
+    (): Promise<void> =>
+      oneReportRequest(async () => {
+        const ownerId = userSession.getAccount()?.id;
+        if (!ownerId) return;
+        const [reports, inbox] = await Promise.all([
+          loadMyReports(userSession),
+          loadNotifications(userSession),
+        ]);
+        if (userSession.getAccount()?.id !== ownerId) return;
+        updateStore((prev) => Repository.replacePersonalData(prev, ownerId, reports, inbox));
+        // Those read while the server could not be told.
+        const unread = new Set(inbox.filter((n) => n.userId && !n.readAt).map((n) => n.id));
+        await Promise.allSettled(
+          storeRef.current.inbox
+            .filter((n) => n.readAt && unread.has(n.id))
+            .map((n) => sendNotificationRead(userSession, n.id))
+        );
+      }),
+    [oneReportRequest, updateStore]
+  );
+
+  const refreshManagedReports = useCallback(
+    (): Promise<void> =>
+      oneReportRequest(async () => {
+        const adminId = adminSession.getAccount()?.id;
+        if (!adminId) return;
+        const reports = await loadManagedReports(adminSession);
+        if (adminSession.getAccount()?.id === adminId) setManagedReports(reports);
+      }),
+    [oneReportRequest]
+  );
+
   const showApiError = useCallback(
     (err: unknown) => {
       // The session has already reported its own end.
@@ -581,6 +693,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (registryKey && !isEffectiveOffline) refreshRegistry().catch(() => undefined);
   }, [registryKey, isEffectiveOffline, refreshRegistry]);
 
+  useEffect(() => {
+    if (isEffectiveOffline || (!personalOwnerId && !adminUnlocked)) return;
+    const refresh = () => {
+      if (document.hidden) return;
+      if (personalOwnerId) refreshPersonalData().catch(() => undefined);
+      if (adminUnlocked) refreshManagedReports().catch(() => undefined);
+    };
+    refresh();
+    const interval = window.setInterval(refresh, POLL_INTERVAL_MS);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [adminUnlocked, isEffectiveOffline, personalOwnerId, refreshManagedReports, refreshPersonalData]);
+
   const updateProfileName = useCallback(
     async (newName: string) => {
       try {
@@ -618,12 +746,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         showApiError(err);
         return;
       }
-      updateStore((prev) => ({
-        ...prev,
-        accounts: prev.accounts.filter((a) => a.id !== accountId),
-        syncQueue: prev.syncQueue.filter((op) => !op.ownerId || op.ownerId !== accountId),
-        preferences: { ...prev.preferences, leaseExpiresAtMs: 0 },
-      }));
+      updateStore((prev) => {
+        const isDropped = (op: SyncOperationEntity) => Boolean(op.ownerId) && op.ownerId === accountId;
+        const droppedReports = new Set(
+          prev.syncQueue.filter((op) => isDropped(op) && isReportOperation(op)).map((op) => op.objectId)
+        );
+        return {
+          ...prev,
+          accounts: prev.accounts.filter((a) => a.id !== accountId),
+          syncQueue: prev.syncQueue.filter((op) => !isDropped(op)),
+          attachments: prev.attachments.filter(
+            (att) => att.reportId === null || !droppedReports.has(att.reportId)
+          ),
+          preferences: { ...prev.preferences, leaseExpiresAtMs: 0 },
+        };
+      });
       onDone();
     },
     [showApiError, updateStore]
@@ -756,59 +893,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [account, updateStore]
   );
 
-  const submitCitizenReport = useCallback(
-    (
-      category: string,
-      description: string,
-      regionId: string,
-      location: GeoPoint | null,
-      attachmentCount: number,
-      onDone: (report: CitizenReportEntity) => void
-    ) => {
-      if (!account) return;
-      const res = Repository.submitCitizenReport(storeRef.current, {
-        userId: account.id,
-        category,
-        description,
-        regionId,
-        location,
-        contactPhone: account.phone,
-        attachmentCount,
-        isOffline: isEffectiveOffline,
-      });
-      updateStore(() => res.next);
-      onDone(res.report);
+  const submitReport = useCallback(
+    async (params: ReportParams) => {
+      const author = userSession.getAccount();
+      if (!author) return null;
+      const before = storeRef.current;
+      const locale = before.preferences.locale;
+      const { next, operation } = Repository.queueReport(before, params, author);
+      const localId = operation.objectId ?? '';
+      // Keep the form open with its data instead of queueing a report that would vanish on reload.
+      if (!updateStore(() => next)) {
+        storeRef.current = before;
+        setStore(before);
+        return null;
+      }
+      if (isEffectiveOffline) return { status: 'queued' as const, reportId: localId };
+      const { sent, refused, photosRefused } = await pushQueuedReports();
+      const refusal = refused.get(operation.operationId);
+      if (refusal) {
+        // The form still holds everything, so it is corrected there rather than in the queue.
+        updateStore((prev) => Repository.discardEdit(prev, operation.operationId));
+        setMessage(apiErrorText(locale, refusal));
+        return null;
+      }
+      const report = sent.get(operation.operationId);
+      if (!report) return { status: 'queued' as const, reportId: localId };
+      // Deferred: it must win over the caller's success message.
+      if (photosRefused > 0) window.setTimeout(() => setMessage(L10n.text(locale, 'photoRefusedMsg')));
+      return { status: 'sent' as const, reportId: report.id };
     },
-    [account, isEffectiveOffline, updateStore]
-  );
-
-  const submitEmergencyIncident = useCallback(
-    (
-      pinLocation: GeoPoint,
-      currentUserLocation: GeoPoint | null,
-      categoryId: string,
-      hazardTitle: string,
-      notes: string,
-      regionId: string,
-      pinAccuracyM: number | null,
-      onDone: (result: EmergencySubmissionResult) => void
-    ) => {
-      const res = Repository.submitEmergencyIncident(storeRef.current, {
-        pinLocation,
-        pinAccuracyM,
-        currentUserLocation,
-        categoryId,
-        hazardTitle,
-        notes,
-        regionId,
-        reporterUserId: account?.id ?? null,
-        reporterPhone: account?.phone ?? null,
-        isOffline: isEffectiveOffline,
-      });
-      updateStore(() => res.next);
-      onDone(res.result);
-    },
-    [account, isEffectiveOffline, updateStore]
+    [isEffectiveOffline, pushQueuedReports, updateStore]
   );
 
   const requestRoute = useCallback(
@@ -856,15 +970,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     setSyncing(true);
     try {
+      const reports = await pushQueuedReports();
       const report = await pushQueuedEdits();
-      await refreshRegistry();
-      if (report.error) throw report.error;
+      await Promise.all([refreshRegistry(), refreshPersonalData()]);
+      if (reports.error || report.error) throw reports.error ?? report.error;
+      if (adminUnlocked) await refreshManagedReports();
       await refreshPublicObjects().catch(() => undefined);
-      const { next, pushedReports } = Repository.flushLocalReports(storeRef.current, true);
-      updateStore(() => next);
+      updateStore((prev) => ({
+        ...prev,
+        preferences: { ...prev.preferences, offlineMode: false, lastSyncAtMs: Date.now() },
+      }));
+      const refusedCount = reports.refused.size + report.refused.size;
       const conflictLabel = L10n.pick(locale, 'Konfliktlar', 'Конфликты', 'Conflicts');
       setMessage(
-        `${L10n.text(locale, 'sync')}: ${pushedReports + report.pushed} · ${conflictLabel}: ${report.refused.size}`
+        `${L10n.text(locale, 'sync')}: ${reports.sent.size + report.pushed} · ${conflictLabel}: ${refusedCount}`
       );
     } catch (err) {
       showApiError(err);
@@ -873,8 +992,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSyncing(false);
     }
   }, [
+    adminUnlocked,
     isNetworkConnected,
     pushQueuedEdits,
+    pushQueuedReports,
+    refreshManagedReports,
+    refreshPersonalData,
     refreshPublicObjects,
     refreshRegistry,
     showApiError,
@@ -884,31 +1007,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   ]);
 
   const hasPendingWork = store.syncQueue.some(
-    (op) => op.status === 'pending' && isOwnOperation(op, account)
+    (op) =>
+      op.status === 'pending' && isOwnOperation(op, isReportOperation(op) ? userAccount : account)
   );
   // Send what is waiting as soon as the device is online, and keep trying while the server is down.
   useEffect(() => {
     if (isEffectiveOffline || !hasPendingWork) return;
     const flush = async () => {
-      const { next, pushedReports } = Repository.flushLocalReports(storeRef.current, false);
-      if (pushedReports > 0) updateStore(() => next);
+      const reports = await pushQueuedReports();
       const { pushed, refused } = await pushQueuedEdits();
       const locale = storeRef.current.preferences.locale;
-      if (pushedReports > 0) {
-        setMessage(`${pushedReports} ${L10n.text(locale, 'autoSyncCompletedMsg')}`);
-      } else if (refused.size > 0) {
+      if (refused.size + reports.refused.size > 0) {
         setMessage(L10n.text(locale, 'editRefusedMsg'));
+      } else if (reports.photosRefused > 0) {
+        setMessage(L10n.text(locale, 'photoRefusedMsg'));
+      } else if (reports.sent.size > 0) {
+        setMessage(`${reports.sent.size} ${L10n.text(locale, 'autoSyncCompletedMsg')}`);
       } else if (pushed > 0) {
         setMessage(`${L10n.text(locale, 'sync')}: ${pushed}`);
       }
     };
     const timer = window.setTimeout(() => void flush(), 350);
-    const interval = window.setInterval(() => void flush(), RETRY_INTERVAL_MS);
+    const interval = window.setInterval(() => void flush(), POLL_INTERVAL_MS);
     return () => {
       window.clearTimeout(timer);
       window.clearInterval(interval);
     };
-  }, [hasPendingWork, isEffectiveOffline, pushQueuedEdits, updateStore]);
+  }, [hasPendingWork, isEffectiveOffline, pushQueuedEdits, pushQueuedReports]);
 
   const resolveConflictAcceptServer = useCallback(
     (operationId: string) => {
@@ -921,8 +1046,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const resolveConflictRetryLocal = useCallback(
     (operationId: string) => {
       const session = employeeSession();
-      if (!session) return;
-      updateStore((prev) => Repository.retryEdit(prev, currentObjects(session), operationId));
+      const objects = session ? currentObjects(session) : NO_OBJECTS;
+      updateStore((prev) => Repository.retryEdit(prev, objects, operationId));
       setMessage(L10n.text(store.preferences.locale, 'editRequeuedMsg'));
     },
     [currentObjects, store.preferences.locale, updateStore]
@@ -930,19 +1055,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const markNotificationRead = useCallback(
     (id: string) => {
+      const personal = storeRef.current.inbox.some((n) => n.id === id && n.userId);
       updateStore((prev) => Repository.markNotificationRead(prev, id));
+      // If this fails, the next refresh sends it again.
+      if (personal) sendNotificationRead(userSession, id).catch(() => undefined);
     },
     [updateStore]
   );
 
   const markAllNotificationsRead = useCallback(() => {
+    const unread = storeRef.current.inbox.filter((n) => n.userId && !n.readAt);
     updateStore((prev) => Repository.markAllNotificationsRead(prev, account));
+    unread.forEach((n) => sendNotificationRead(userSession, n.id).catch(() => undefined));
   }, [account, updateStore]);
 
-  const notifications = useMemo(
-    () => store.notifications.filter((n) => isNotificationVisibleTo(n, account)),
-    [store.notifications, account]
-  );
+  const notifications = useMemo(() => {
+    const local = store.notifications.filter((n) => isNotificationVisibleTo(n, account));
+    const inbox = store.personalOwnerId === personalOwnerId ? store.inbox : [];
+    return [...inbox, ...local].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  }, [store.notifications, store.inbox, store.personalOwnerId, personalOwnerId, account]);
 
   const syncQueue = useMemo(
     () => store.syncQueue.filter((op) => isOwnOperation(op, account)),
@@ -951,10 +1082,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const getObjectById = useCallback(
     (id: string) => {
-      if (isLocalIncident(id)) return store.incidents.find((o) => o.id === id) ?? null;
+      if (isIncident(id)) return incidents.find((o) => o.id === id) ?? null;
       return findObjectWithQueuedEdits(allObjects, syncQueue, store.syncedIds[id] ?? id);
     },
-    [allObjects, store.incidents, store.syncedIds, syncQueue]
+    [allObjects, incidents, store.syncedIds, syncQueue]
   );
 
   const getInspectionsForObject = useCallback(
@@ -1037,13 +1168,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [store.preferences.locale]);
 
   const updateCitizenReportStatus = useCallback(
-    (reportId: string, status: string, resolution: string | null = null) => {
-      updateStore((prev) =>
-        Repository.updateCitizenReportStatus(prev, reportId, status, resolution)
-      );
-      setMessage(`${reportId} · ${L10n.text(store.preferences.locale, status)}`);
+    async (reportId: string, status: string, resolution: string | null) => {
+      const locale = store.preferences.locale;
+      try {
+        await oneReportRequest(async () => {
+          const updated = await updateReport(adminSession, reportId, status, resolution?.trim() || null);
+          setManagedReports((prev) => prev.map((r) => (r.id === reportId ? updated : r)));
+        });
+        setMessage(`${reportNumber(reportId)} · ${L10n.text(locale, status)}`);
+      } catch (err) {
+        showApiError(err);
+      }
     },
-    [store.preferences.locale, updateStore]
+    [oneReportRequest, showApiError, store.preferences.locale]
   );
 
   const value: AppContextValue = {
@@ -1053,7 +1190,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     allObjects,
     mapMarkers,
     myReports,
-    allReports: store.reports,
+    managedReports,
     approvedRoutes: store.routes,
     syncQueue,
     notifications,
@@ -1078,8 +1215,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     approveObject,
     returnObject,
     addInspection,
-    submitCitizenReport,
-    submitEmergencyIncident,
+    submitReport,
     requestRoute,
     approveRoute,
     withdrawRoute,

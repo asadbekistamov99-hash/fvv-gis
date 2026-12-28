@@ -4859,6 +4859,18 @@
             ],
             "title": "Region Id"
           },
+          "reported_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported At"
+          },
           "is_synthetic": {
             "type": "boolean",
             "title": "Is Synthetic",
@@ -4909,6 +4921,18 @@
               }
             ],
             "title": "Category"
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution"
           }
         },
         "additionalProperties": false,

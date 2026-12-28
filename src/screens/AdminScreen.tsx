@@ -22,6 +22,9 @@ import {
 } from '../data/adminUsersApi';
 import { useApp } from '../context/AppContext';
 import { AppRoute, REVIEW_LIFECYCLES } from '../types/gis';
+import { ReportFiles } from '../components/ReportFiles';
+import { formatDateTime } from '../core/dateTime';
+import { reportCategoryLabel, reportNumber } from '../core/reports';
 import { ReviewActions } from '../components/ReviewActions';
 import { BrandLogo } from '../components/BrandLogo';
 import {
@@ -61,7 +64,7 @@ export const AdminScreen: React.FC<{
     regions,
     categories,
     allObjects,
-    allReports,
+    managedReports,
     approvedRoutes,
     syncQueue,
     adminUnlocked,
@@ -151,7 +154,7 @@ export const AdminScreen: React.FC<{
   const adminNavItems = [
     { id: 'objects' as const, labelKey: 'adminSubmittedObjects', Icon: FileText, count: allObjects.length },
     { id: 'users' as const, labelKey: 'adminPendingUsers', Icon: Users, count: pendingAccounts.length },
-    { id: 'reports' as const, labelKey: 'adminReportsTriage', Icon: ClipboardList, count: allReports.length },
+    { id: 'reports' as const, labelKey: 'adminReportsTriage', Icon: ClipboardList, count: managedReports.length },
     { id: 'routes' as const, labelKey: 'adminRoutesControl', Icon: Route, count: approvedRoutes.length },
   ];
 
@@ -325,11 +328,11 @@ export const AdminScreen: React.FC<{
                 <div className="rounded-2xl bg-[var(--surface)] border border-[var(--outline)]/45 p-3.5">
                   <p className="text-xs text-[var(--ink-muted)]">{L10n.text(locale, 'adminReportsTriage')}</p>
                   <p className="font-display text-2xl font-extrabold text-[var(--ink)] tabular-nums mt-0.5">
-                    {allReports.length}
+                    {managedReports.length}
                   </p>
                   <p className="text-[11px] text-[var(--ink-muted)]">
                     {L10n.text(locale, 'received')}:{' '}
-                    {allReports.filter((r) => r.status === 'received' || r.status === 'queued_offline').length}
+                    {managedReports.filter((r) => r.status === 'received').length}
                   </p>
                 </div>
 
@@ -537,20 +540,36 @@ export const AdminScreen: React.FC<{
               {/* Tab 3: Citizen Reports Triage */}
               {tab === 'reports' && (
                 <div className="space-y-3">
-                  {allReports.length === 0 ? (
+                  {managedReports.length === 0 ? (
                     <EmptyPanel locale={locale} />
                   ) : (
-                    allReports.map((rep) => (
+                    managedReports.map((rep) => (
                       <SectionCard key={rep.id}>
                         <div className="space-y-2.5">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-black text-[var(--primary)]">{rep.id}</span>
+                            <span className="text-xs font-black text-[var(--primary)]">
+                              {reportNumber(rep.id)} · {reportCategoryLabel(locale, rep.category, categories)}
+                            </span>
                             <StatusPill value={rep.status} locale={locale} />
                           </div>
                           <p className="text-sm font-semibold text-[var(--ink)]">{rep.description}</p>
+                          <p className="text-xs text-[var(--ink-muted)]">
+                            {[
+                              rep.regionId && regionsById.has(rep.regionId)
+                                ? localizedRegionName(regionsById.get(rep.regionId)!, locale)
+                                : null,
+                              rep.contactPhone,
+                              `${L10n.text(locale, 'reportWritten')}: ${formatDateTime(rep.reportedAt)}`,
+                              `${L10n.text(locale, 'received')}: ${formatDateTime(rep.createdAt)}`,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </p>
+                          <ReportFiles reportId={rep.id} session={adminSession} />
                           <div className="flex flex-col sm:flex-row gap-2 pt-1">
                             <input
                               type="text"
+                              data-testid="admin_report_resolution"
                               value={resolutionDrafts[rep.id] ?? rep.resolution ?? ''}
                               onChange={(e) =>
                                 setResolutionDrafts((prev) => ({ ...prev, [rep.id]: e.target.value }))
@@ -568,6 +587,7 @@ export const AdminScreen: React.FC<{
                                 <button
                                   key={st}
                                   type="button"
+                                  data-testid={`admin_report_status_${st}`}
                                   onClick={() =>
                                     updateCitizenReportStatus(
                                       rep.id,

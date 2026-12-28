@@ -417,6 +417,10 @@ class CitizenReport(IdentityMixin, TimestampMixin, Base):
     is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     legal_hold: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Staff's answer to the reporter.
+    resolution: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # When the reporter wrote it, by their device's clock; created_at is when the server received it.
+    reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Notification(IdentityMixin, Base):

@@ -5,6 +5,7 @@ import {
   ShieldCheck,
   Wifi,
 } from 'lucide-react';
+import { formatDateTime } from '../core/dateTime';
 import { L10n } from '../core/localization';
 import { useApp } from '../context/AppContext';
 import { AppRoute, SyncOperationEntity } from '../types/gis';
@@ -15,15 +16,6 @@ import {
   SectionCard,
   StatusPill,
 } from '../components/CommonComponents';
-
-function formatEpochDateTime(ms: number): string {
-  if (!ms) return '—';
-  const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(
-    d.getHours()
-  )}:${pad(d.getMinutes())}`;
-}
 
 export const SyncScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({ onNavigate }) => {
   const {
@@ -75,7 +67,7 @@ export const SyncScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = (
 
           <DataRowView
             label={L10n.text(locale, 'lastSync')}
-            value={formatEpochDateTime(state.lastSyncAtMs)}
+            value={formatDateTime(state.lastSyncAtMs)}
             mono
           />
 
@@ -160,7 +152,7 @@ export const SyncScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = (
                 {op.errorMessage && (
                   <p className="text-xs font-semibold text-[var(--error)]">{op.errorMessage}</p>
                 )}
-                <p className="text-[11px] font-mono text-[var(--ink-muted)]">{op.createdAt}</p>
+                <p className="text-[11px] font-mono text-[var(--ink-muted)]">{formatDateTime(op.createdAt)}</p>
               </div>
             </SectionCard>
           ))}
@@ -180,7 +172,7 @@ export const SyncScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = (
               <p className="text-xs text-[var(--ink-muted)]">{L10n.text(locale, 'conflictHint')}</p>
             )}
             <div className="flex flex-wrap gap-2.5">
-              {conflictOp.action === 'create' && conflictOp.objectId && (
+              {conflictOp.entityType === 'infrastructure' && conflictOp.action === 'create' && conflictOp.objectId && (
                 <button
                   type="button"
                   onClick={() => onNavigate({ name: 'objectForm', objectId: conflictOp.objectId })}

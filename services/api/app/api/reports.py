@@ -6,7 +6,7 @@ import json
 from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, text
 
 from app.api.infrastructure import Actor, Db, live_gate
@@ -26,6 +26,7 @@ class ReportCreate(BaseModel):
     contact_phone: str | None = Field(default=None, max_length=80)
     contact_information: str | None = Field(default=None, max_length=255)
     region_id: str | None = None
+    reported_at: AwareDatetime | None = None
     is_synthetic: bool = True
 
 
@@ -34,11 +35,12 @@ class ReportPatch(BaseModel):
     status: str | None = None
     assigned_to: str | None = None
     category: str | None = Field(default=None, min_length=2, max_length=100)
+    resolution: str | None = Field(default=None, max_length=4000)
 
 
 def report_dict(row):
     fields = ("id", "user_id", "category", "description", "geometry", "contact_information", "region_id", "status",
-              "assigned_to", "is_synthetic", "created_at", "updated_at", "closed_at")
+              "resolution", "assigned_to", "is_synthetic", "reported_at", "created_at", "updated_at", "closed_at")
     return {key: as_json(getattr(row, key)) for key in fields}
 
 
@@ -80,7 +82,7 @@ def create_report(body: ReportCreate, db: Db, user: Actor, idempotency_key: UUID
             return report_dict(row)
     row = CitizenReport(user_id=user.id, category=body.category, description=body.description, geometry=geometry,
                         contact_information=body.contact_information or body.contact_phone, region_id=body.region_id,
-                        is_synthetic=body.is_synthetic, status="received")
+                        is_synthetic=body.is_synthetic, status="received", reported_at=body.reported_at)
     db.add(row)
     db.flush()
     if idempotency_key:

@@ -1,5 +1,5 @@
 import { OtpChallenge, UserAccountEntity } from '../types/gis';
-import { ApiError, callApi } from './apiClient';
+import { ApiError, ApiRequest, callApi } from './apiClient';
 
 const USER_SESSION_KEY = 'fvv_gis_session_v1';
 const DEVICE_ID = 'web';
@@ -177,7 +177,7 @@ export class AuthSession {
   }
 
   /** Calls the API as the signed-in user, renewing the short-lived access token when needed. */
-  async request<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  async request<T>(path: string, init: ApiRequest = {}): Promise<T> {
     if (!this.accessToken) await this.refresh();
     try {
       return await callApi<T>(path, { ...init, token: this.accessToken });

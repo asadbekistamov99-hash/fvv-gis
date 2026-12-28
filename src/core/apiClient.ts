@@ -41,12 +41,23 @@ export function toApiError(status: number, body: unknown): ApiError {
   );
 }
 
+export interface ApiRequest {
+  method?: string;
+  /** Sent as JSON, except for a form. */
+  body?: unknown;
+  headers?: Record<string, string>;
+  /** Resolves with the file itself instead of parsed JSON. */
+  asBlob?: boolean;
+}
+
 export async function callApi<T>(
   path: string,
-  init: { method?: string; body?: unknown; token?: string | null } = {}
+  init: ApiRequest & { token?: string | null } = {}
 ): Promise<T> {
-  const headers: Record<string, string> = {};
-  if (init.body !== undefined) headers['Content-Type'] = 'application/json';
+  const headers: Record<string, string> = { ...init.headers };
+  // The browser sets the multipart boundary of a form itself.
+  const isForm = init.body instanceof FormData;
+  if (init.body !== undefined && !isForm) headers['Content-Type'] = 'application/json';
   if (init.token) headers.Authorization = `Bearer ${init.token}`;
   let response: Response;
   let body: unknown;
@@ -54,10 +65,10 @@ export async function callApi<T>(
     response = await fetch(`${API_ORIGIN}/api/v1${path}`, {
       method: init.method ?? 'GET',
       headers,
-      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      body: isForm ? (init.body as FormData) : JSON.stringify(init.body),
     });
     // A static host without the API answers with an HTML page, which fails to parse here.
-    body = await response.json();
+    body = init.asBlob && response.ok ? await response.blob() : await response.json();
   } catch {
     throw new ApiError(0, 'UNREACHABLE', '');
   }

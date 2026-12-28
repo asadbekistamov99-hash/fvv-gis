@@ -58,6 +58,7 @@ import {
   triggerPhoneCall,
 } from '../components/CommonComponents';
 import { DownloadAreaMode, DownloadAreaSheet } from '../components/DownloadAreaSheet';
+import { emergencyCategory, reportNumber } from '../core/reports';
 import { EmergencyReportSheet } from '../components/EmergencyReportSheet';
 import { GisMapViewport } from '../components/GisMapViewport';
 import { MapLayersStrip } from '../components/MapLayersStrip';
@@ -84,7 +85,7 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
     syncQueue,
     savedOfflineAreas,
     creatingOfflineArea,
-    submitEmergencyIncident,
+    submitReport,
     startOfflineAreaDownload,
     toggleOfflineAreaPauseResume,
     deleteOfflineArea,
@@ -809,29 +810,38 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
           regions={regions}
           submitting={submittingEmergency}
           isOffline={state.isEffectiveOffline}
+          onSignIn={state.account ? null : () => onNavigate({ name: 'auth' })}
           onRequestCaptureGps={() => void handleCaptureGps(false)}
           onClearPin={() => setEmergencyPin(null)}
           onSubmitIncident={(catId, title, notes, regId) => {
             setSubmittingEmergency(true);
-            submitEmergencyIncident(
-              emergencyPin,
-              userLocation,
-              catId,
-              title,
-              notes,
-              regId,
-              emergencyPinFix?.point === emergencyPin ? emergencyPinFix.accuracyMeters : null,
-              (res) => {
-                setSubmittingEmergency(false);
-                setEmergencyPin(null);
-                setEmergencyMode(false);
-                showMessage(
-                  res.queuedOffline
-                    ? `${res.code} · ${L10n.text(locale, 'emergencyQueuedMsg')}`
-                    : `${res.code} · ${L10n.text(locale, 'emergencySubmittedMsg')}`
-                );
-              }
-            );
+            const accuracyM =
+              emergencyPinFix?.point === emergencyPin ? emergencyPinFix.accuracyMeters : null;
+            const point = (p: GeoPoint) => `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`;
+            const description = [
+              `${title}: ${notes.trim() || point(emergencyPin)}`,
+              accuracyM === null ? null : `±${Math.round(accuracyM)} m`,
+              userLocation ? `GPS: ${point(userLocation)}` : null,
+            ]
+              .filter(Boolean)
+              .join(' | ');
+            void submitReport({
+              category: emergencyCategory(catId),
+              description,
+              regionId: regId,
+              location: emergencyPin,
+              photos: [],
+            }).then((res) => {
+              setSubmittingEmergency(false);
+              if (!res) return;
+              setEmergencyPin(null);
+              setEmergencyMode(false);
+              showMessage(
+                res.status === 'queued'
+                  ? L10n.text(locale, 'emergencyQueuedMsg')
+                  : `${reportNumber(res.reportId)} · ${L10n.text(locale, 'emergencySubmittedMsg')}`
+              );
+            });
           }}
         />
       )}

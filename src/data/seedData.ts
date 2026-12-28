@@ -1,7 +1,6 @@
 import {
   ApprovedRouteEntity,
   CategoryEntity,
-  CitizenReportEntity,
   InfrastructureObjectEntity,
   NotificationEntity,
   RegionEntity,
@@ -108,26 +107,6 @@ export const SeedData = {
         isSynthetic: true,
       };
     });
-  },
-
-  createDemoReports(): CitizenReportEntity[] {
-    return [
-      {
-        id: 'rep-demo-1',
-        userId: 'acc-citizen-1',
-        category: 'infrastructure_fault',
-        description: 'SINTETIK DEMO — Tashkent hududida sinov gidranti qopqog‘i shikastlangan (shoshilinch emas).',
-        regionId: 'UZ-TK',
-        geometryJson: GeoUtils.encodeGeoJson('Point', [{ lat: 41.311, lon: 69.279 }]),
-        contactPhone: '+998900000001',
-        status: 'in_progress',
-        resolution: null,
-        attachmentCount: 0,
-        isSynthetic: true,
-        createdAt: isoUtcDaysAgo(4),
-        updatedAt: isoUtcDaysAgo(1),
-      },
-    ];
   },
 
   createDemoRoutes(): ApprovedRouteEntity[] {

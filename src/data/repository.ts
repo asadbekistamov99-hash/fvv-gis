@@ -3,7 +3,6 @@ import {
   ApprovedRouteEntity,
   CategoryEntity,
   CitizenReportEntity,
-  EmergencySubmissionResult,
   GeoPoint,
   InfrastructureObjectEntity,
   InspectionEntity,
@@ -12,7 +11,6 @@ import {
   RegionEntity,
   SyncOperationEntity,
   UserAccountEntity,
-  isLocalIncident,
   isNotificationVisibleTo,
   isOwnOperation,
 } from '../types/gis';
@@ -20,6 +18,8 @@ import { GeoUtils, representativePoint } from '../core/geoUtils';
 import { OfflineAreaRecord } from '../core/offlineMapManager';
 import { parsePassport } from '../core/passportFields';
 import { ObjectPayload, applyQueuedEdit } from './objectPayload';
+import { emergencyCategory, isEmergencyReport } from '../core/reports';
+import type { ReportPayload } from './reportsApi';
 import { SeedData } from './seedData';
 
 const STORAGE_KEY = 'fvv_gis_db_v1';
@@ -28,6 +28,14 @@ export interface DraftRecord {
   draftId: string;
   payloadJson: string;
   updatedAtMs: number;
+}
+
+export interface ReportParams {
+  category: string;
+  description: string;
+  regionId: string;
+  location: GeoPoint | null;
+  photos: { name: string; dataUrl: string }[];
 }
 
 export interface ObjectEditParams {
@@ -57,14 +65,17 @@ export interface StoreSnapshot {
   registryOwnerId: string | null;
   /** Offline copy of what the server publishes to everyone. */
   publicObjects: InfrastructureObjectEntity[];
-  /** Emergency pins, which are not sent to the server yet. */
-  incidents: InfrastructureObjectEntity[];
   /** Server ids of objects created here, by the id they had before synchronizing. */
   syncedIds: Record<string, string>;
   inspections: InspectionEntity[];
+  /** Offline copy of `personalOwnerId`'s reports on the server; unsent ones are in `syncQueue`. */
   reports: CitizenReportEntity[];
+  /** Offline copy of the same account's notifications from the server. */
+  inbox: NotificationEntity[];
+  personalOwnerId: string | null;
   routes: ApprovedRouteEntity[];
   syncQueue: SyncOperationEntity[];
+  /** Notifications made on this device. */
   notifications: NotificationEntity[];
   attachments: ObjectAttachmentEntity[];
   drafts: Record<string, DraftRecord>;
@@ -102,10 +113,11 @@ function createInitialStore(): StoreSnapshot {
     infrastructure: [],
     registryOwnerId: null,
     publicObjects: SeedData.createDemoPublicObjects(),
-    incidents: [],
     syncedIds: {},
     inspections: [],
-    reports: SeedData.createDemoReports(),
+    reports: [],
+    inbox: [],
+    personalOwnerId: null,
     routes: SeedData.createDemoRoutes(),
     syncQueue: [],
     notifications: SeedData.createDemoNotifications(),
@@ -113,6 +125,25 @@ function createInitialStore(): StoreSnapshot {
     drafts: {},
     offlineAreas: [],
     nextOfflineAreaId: 1,
+  };
+}
+
+function reportOperation(
+  payload: ReportPayload,
+  ownerId: string | null,
+  createdAt: string
+): SyncOperationEntity {
+  return {
+    operationId: makeUuid(),
+    entityType: isEmergencyReport(payload) ? 'emergency_incident' : 'citizen_report',
+    action: 'create',
+    objectId: makeUuid(),
+    objectName: payload.description.slice(0, 80),
+    expectedVersion: null,
+    payloadJson: JSON.stringify(payload),
+    status: 'pending',
+    ownerId,
+    createdAt,
   };
 }
 
@@ -186,11 +217,43 @@ export function migrateLocalRegistry(old: Partial<StoreSnapshot>): Partial<Store
   }
   return {
     infrastructure: [],
-    incidents: objects.filter((o) => isLocalIncident(o.id)),
     syncQueue: [
       ...creations.values(),
       ...queue.filter((op) => op.entityType !== 'infrastructure'),
     ],
+  };
+}
+
+/**
+ * Reports used to stay in this browser even when it said they were sent. Those still open are
+ * queued for the server under their author; emergency pins are included, as each has a report.
+ */
+export function migrateLocalReports(old: StoreSnapshot): Partial<StoreSnapshot> {
+  const parseGeometry = (json: string | null) => {
+    try {
+      return json ? (JSON.parse(json) as object) : null;
+    } catch {
+      return null;
+    }
+  };
+  const operations = old.reports
+    .filter((r) => !r.id.startsWith('rep-demo-') && !['resolved', 'closed'].includes(r.status))
+    .map((r): SyncOperationEntity => {
+      const isEmergency = r.id.startsWith('rep-emg-');
+      const payload: ReportPayload = {
+        category: isEmergency ? emergencyCategory(r.category) : r.category,
+        description: r.description,
+        region_id: r.regionId ?? 'UZ-TK',
+        geometry: parseGeometry(r.geometryJson),
+        contact_phone: r.contactPhone,
+        reported_at: r.createdAt,
+      };
+      return reportOperation(payload, r.userId === 'guest-emergency' ? null : r.userId, r.createdAt);
+    });
+  return {
+    reports: [],
+    syncQueue: [...operations, ...old.syncQueue.filter((op) => op.entityType === 'infrastructure')],
+    notifications: old.notifications.filter((n) => !/^(report|emergency)_/.test(n.kind)),
   };
 }
 
@@ -201,12 +264,15 @@ export function loadStore(): StoreSnapshot {
       const parsed = JSON.parse(raw) as Partial<StoreSnapshot>;
       if (parsed && Array.isArray(parsed.regions) && parsed.regions.length > 0 && Array.isArray(parsed.infrastructure)) {
         const defaults = createInitialStore();
-        return {
+        const store: StoreSnapshot = {
           ...defaults,
           ...parsed,
           ...(parsed.publicObjects ? {} : migrateLocalRegistry(parsed)),
           preferences: { ...defaults.preferences, ...(parsed.preferences ?? {}) },
         };
+        if (parsed.inbox) return store;
+        delete (store as { incidents?: unknown }).incidents;
+        return { ...store, ...migrateLocalReports(store) };
       }
     }
   } catch {
@@ -261,69 +327,52 @@ export function nextQueuedEdit(
   return null;
 }
 
-function serializeEmergencyPayload(
-  entity: InfrastructureObjectEntity,
-  reportId: string,
-  reporterUserId: string | null,
-  reporterPhone: string | null
-): string {
-  const map: Record<string, unknown> = {
-    id: entity.id,
-    code: entity.code,
-    name: entity.name,
-    description: entity.description,
-    category_id: entity.categoryId,
-    region_id: entity.regionId,
-    geometry_json: entity.geometryJson,
-    operational_status: entity.operationalStatus,
-    lifecycle: entity.lifecycle,
-    sensitivity: entity.sensitivity,
-    passport_json: entity.passportJson,
-    accuracy_m: entity.accuracyM,
-    report_id: reportId,
-  };
-  if (reporterUserId) map.reporter_user_id = reporterUserId;
-  if (reporterPhone) map.reporter_phone = reporterPhone;
-  return JSON.stringify(map);
+export function isReportOperation(op: SyncOperationEntity): boolean {
+  return op.entityType === 'citizen_report' || op.entityType === 'emergency_incident';
 }
 
-function deserializeEmergencyPayload(
-  obj: Record<string, unknown>,
-  id: string,
-  updatedAtIso: string
-): InfrastructureObjectEntity {
-  return {
-    id,
-    code: typeof obj.code === 'string' ? obj.code : 'EMG-QUEUE',
-    name: typeof obj.name === 'string' ? obj.name : 'Emergency Incident',
-    description: typeof obj.description === 'string' ? obj.description : '',
-    categoryId: typeof obj.category_id === 'string' ? obj.category_id : 'other',
-    regionId: typeof obj.region_id === 'string' ? obj.region_id : 'UZ-TK',
-    districtId: null,
-    geometryJson:
-      typeof obj.geometry_json === 'string'
-        ? obj.geometry_json
-        : GeoUtils.encodeGeoJson('Point', [{ lat: 41.2995, lon: 69.2401 }]),
-    operationalStatus: typeof obj.operational_status === 'string' ? obj.operational_status : 'faulty',
-    lifecycle: 'submitted',
-    sensitivity: 'public_projected',
-    version: 1,
-    passportJson: typeof obj.passport_json === 'string' ? obj.passport_json : '{"schema_version":1}',
-    accuracyM: typeof obj.accuracy_m === 'number' ? obj.accuracy_m : null,
-    updatedAt: updatedAtIso,
-    isSynthetic: true,
-  };
+/** The oldest report, or remaining photos of a sent one, to send next. */
+export function nextQueuedReport(
+  queue: SyncOperationEntity[],
+  account: UserAccountEntity,
+  skippedIds: ReadonlySet<string>
+): SyncOperationEntity | null {
+  return (
+    [...queue].reverse().find(
+      (op) =>
+        isReportOperation(op) &&
+        op.status === 'pending' &&
+        isOwnOperation(op, account) &&
+        !skippedIds.has(op.operationId)
+    ) ?? null
+  );
 }
 
-function replaceQueuedUserId(payloadJson: string, fromId: string, toId: string): string {
-  try {
-    const payload = JSON.parse(payloadJson) as Record<string, unknown>;
-    if (payload.user_id === fromId) payload.user_id = toId;
-    if (payload.reporter_user_id === fromId) payload.reporter_user_id = toId;
-    return JSON.stringify(payload);
-  } catch {
-    return payloadJson;
-  }
+/** Reports the server does not have yet, as their author sees them in the list. */
+export function queuedReports(
+  queue: SyncOperationEntity[],
+  account: UserAccountEntity
+): CitizenReportEntity[] {
+  return queue
+    .filter((op) => isReportOperation(op) && op.action === 'create' && isOwnOperation(op, account))
+    .map((op) => {
+      const payload = JSON.parse(op.payloadJson) as ReportPayload;
+      return {
+        id: op.objectId ?? op.operationId,
+        userId: account.id,
+        category: payload.category,
+        description: payload.description,
+        regionId: payload.region_id,
+        geometryJson: payload.geometry && JSON.stringify(payload.geometry),
+        contactPhone: payload.contact_phone,
+        status: op.status === 'conflict' ? 'conflict' : 'queued_offline',
+        resolution: null,
+        isSynthetic: account.isSynthetic,
+        reportedAt: payload.reported_at,
+        createdAt: op.createdAt,
+        updatedAt: op.createdAt,
+      };
+    });
 }
 
 export const Repository = {
@@ -339,13 +388,9 @@ export const Repository = {
     return {
       ...store,
       accounts: store.accounts.map((a) => (a === local ? account : a)),
-      reports: store.reports.map((r) => ({ ...r, userId: adoptId(r.userId) })),
       routes: store.routes.map((r) => ({ ...r, requestedBy: adoptId(r.requestedBy) })),
       notifications: store.notifications.map((n) => ({ ...n, userId: adoptId(n.userId) })),
-      syncQueue: store.syncQueue.map((op) => ({
-        ...op,
-        payloadJson: replaceQueuedUserId(op.payloadJson, local.id, account.id),
-      })),
+      syncQueue: store.syncQueue.map((op) => ({ ...op, ownerId: adoptId(op.ownerId ?? null) })),
     };
   },
 
@@ -512,226 +557,95 @@ export const Repository = {
     return { ...store, inspections: [inspection, ...store.inspections] };
   },
 
-  submitCitizenReport(
+  /**
+   * Queues a report. Like registry edits, reports always go through the queue, so one whose answer
+   * was lost is repeated under the same operation id instead of being registered twice.
+   */
+  queueReport(
     store: StoreSnapshot,
-    params: {
-      userId: string;
-      category: string;
-      description: string;
-      regionId: string;
-      location: GeoPoint | null;
-      contactPhone: string | null;
-      attachmentCount: number;
-      isOffline: boolean;
-    }
-  ): { next: StoreSnapshot; report: CitizenReportEntity } {
+    params: ReportParams,
+    account: UserAccountEntity
+  ): { next: StoreSnapshot; operation: SyncOperationEntity } {
     const nowIso = currentIsoUtc();
-    const report: CitizenReportEntity = {
-      id: `rep-${makeUuid().slice(0, 8)}`,
-      userId: params.userId,
-      category: params.category,
-      description: params.description.trim(),
-      regionId: params.regionId,
-      geometryJson: params.location ? GeoUtils.encodeGeoJson('Point', [params.location]) : null,
-      contactPhone: params.contactPhone,
-      status: params.isOffline ? 'queued_offline' : 'received',
-      resolution: null,
-      attachmentCount: params.attachmentCount,
-      isSynthetic: true,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
-
-    const nextReports = [report, ...store.reports];
-    let nextSync = store.syncQueue;
-    let notif: NotificationEntity;
-
-    if (params.isOffline) {
-      const payload = JSON.stringify({
-        report_id: report.id,
-        user_id: params.userId,
+    const operation = reportOperation(
+      {
         category: params.category,
+        description: params.description.trim(),
         region_id: params.regionId,
-        description: report.description,
-      });
-      const op: SyncOperationEntity = {
-        operationId: makeUuid(),
-        entityType: 'citizen_report',
-        action: 'create',
-        objectId: report.id,
-        objectName: `${report.id} · ${params.category}`,
-        expectedVersion: null,
-        payloadJson: payload,
-        status: 'pending',
-        createdAt: nowIso,
-      };
-      nextSync = [op, ...store.syncQueue];
-      notif = {
-        id: makeUuid(),
-        userId: params.userId,
-        title: 'Murojaat offline navbatga saqlandi',
-        body: `${report.id} qurilmada saqlandi va tarmoq tiklanganda avtomatik yuboriladi.`,
-        kind: 'report_queued',
-        readAt: null,
-        createdAt: nowIso,
-      };
-    } else {
-      notif = {
-        id: makeUuid(),
-        userId: params.userId,
-        title: 'Murojaat qabul qilindi',
-        body: `Murojaatingiz ro‘yxatga olindi (${report.id}). Shoshilinch holatda 112 ga qo‘ng‘iroq qiling.`,
-        kind: 'report_received',
-        readAt: null,
-        createdAt: nowIso,
-      };
-    }
-
+        geometry: params.location
+          ? (JSON.parse(GeoUtils.encodeGeoJson('Point', [params.location])) as object)
+          : null,
+        contact_phone: account.phone,
+        reported_at: nowIso,
+      },
+      account.id,
+      nowIso
+    );
+    const photos: ObjectAttachmentEntity[] = params.photos.map((photo) => ({
+      id: makeUuid(),
+      objectId: null,
+      reportId: operation.objectId,
+      filename: photo.name,
+      mimeType: photo.dataUrl.slice('data:'.length).split(';')[0],
+      uriString: photo.dataUrl,
+      scanStatus: 'quarantined_local',
+      createdAt: nowIso,
+    }));
     return {
       next: {
         ...store,
-        reports: nextReports,
-        syncQueue: nextSync,
-        notifications: [notif, ...store.notifications],
+        syncQueue: [operation, ...store.syncQueue],
+        attachments: [...photos, ...store.attachments],
       },
-      report,
+      operation,
     };
   },
 
-  submitEmergencyIncident(
+  /** The server registered a report: what is left of its operation is uploading the photos. */
+  settleReport(
     store: StoreSnapshot,
-    params: {
-      pinLocation: GeoPoint;
-      pinAccuracyM: number | null;
-      currentUserLocation: GeoPoint | null;
-      categoryId: string;
-      hazardTitle: string;
-      notes: string;
-      regionId: string;
-      reporterUserId: string | null;
-      reporterPhone: string | null;
-      isOffline: boolean;
-    }
-  ): { next: StoreSnapshot; result: EmergencySubmissionResult } {
-    const nowIso = currentIsoUtc();
-    const shortHex = makeUuid().replace(/-/g, '').slice(0, 6).toUpperCase();
-    const cleanNotes = params.notes.trim();
-    const effectiveDescription =
-      cleanNotes.length > 0
-        ? cleanNotes
-        : `${params.hazardTitle} (${params.pinLocation.lat.toFixed(5)}, ${params.pinLocation.lon.toFixed(5)})`;
-
-    const passportMap: Record<string, unknown> = {
-      schema_version: 1,
-      report_source: 'emergency_map_pin',
-      pin_lat: params.pinLocation.lat,
-      pin_lon: params.pinLocation.lon,
-    };
-    if (params.currentUserLocation) {
-      passportMap.reporter_gps_lat = params.currentUserLocation.lat;
-      passportMap.reporter_gps_lon = params.currentUserLocation.lon;
-    }
-    if (cleanNotes.length > 0) {
-      passportMap.incident_notes = cleanNotes;
-    }
-
-    const entity: InfrastructureObjectEntity = {
-      id: `emg-${shortHex}`,
-      code: `EMG-${shortHex}`,
-      name: params.hazardTitle.trim() || 'Emergency Incident',
-      description: effectiveDescription,
-      categoryId: params.categoryId,
-      regionId: params.regionId,
-      districtId: null,
-      geometryJson: GeoUtils.encodeGeoJson('Point', [params.pinLocation]),
-      operationalStatus: 'faulty',
-      lifecycle: 'submitted',
-      sensitivity: 'public_projected',
-      version: 1,
-      passportJson: JSON.stringify(passportMap),
-      accuracyM: params.pinAccuracyM,
-      updatedAt: nowIso,
-      isSynthetic: true,
-    };
-
-    const reportId = `rep-emg-${shortHex}`;
-    const gpsSuffix = params.currentUserLocation
-      ? ` | GPS: ${params.currentUserLocation.lat.toFixed(5)}, ${params.currentUserLocation.lon.toFixed(5)}`
-      : '';
-    const report: CitizenReportEntity = {
-      id: reportId,
-      userId: params.reporterUserId ?? 'guest-emergency',
-      category: params.categoryId,
-      description: `[${entity.code}] ${params.hazardTitle}: ${effectiveDescription}${gpsSuffix}`,
-      regionId: params.regionId,
-      geometryJson: entity.geometryJson,
-      contactPhone: params.reporterPhone,
-      status: params.isOffline ? 'queued_offline' : 'received',
-      resolution: null,
-      attachmentCount: 0,
-      isSynthetic: true,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
-
-    const nextReports = [report, ...store.reports];
-
-    if (params.isOffline) {
-      const queuedPayload = serializeEmergencyPayload(
-        entity,
-        reportId,
-        params.reporterUserId,
-        params.reporterPhone
-      );
-      const op: SyncOperationEntity = {
-        operationId: makeUuid(),
-        entityType: 'emergency_incident',
-        action: 'create',
-        objectId: entity.id,
-        objectName: `${entity.code} · ${entity.name}`,
-        expectedVersion: null,
-        payloadJson: queuedPayload,
-        status: 'pending',
-        createdAt: nowIso,
-      };
-      const notif: NotificationEntity = {
-        id: makeUuid(),
-        userId: params.reporterUserId,
-        title: `${entity.code} · ${entity.name}`,
-        body: `${params.pinLocation.lat.toFixed(4)}, ${params.pinLocation.lon.toFixed(4)} — Offline navbatga saqlandi. Tarmoq tiklanganda markaziy reyestrga avtomatik yuboriladi.`,
-        kind: 'emergency_queued',
-        readAt: null,
-        createdAt: nowIso,
-      };
-      return {
-        next: {
-          ...store,
-          reports: nextReports,
-          syncQueue: [op, ...store.syncQueue],
-          notifications: [notif, ...store.notifications],
-        },
-        result: { code: entity.code, entity: null, queuedOffline: true },
-      };
-    }
-
-    const notif: NotificationEntity = {
-      id: makeUuid(),
-      userId: params.reporterUserId,
-      title: `${entity.code} · ${params.hazardTitle}`,
-      body: `${params.pinLocation.lat.toFixed(4)}, ${params.pinLocation.lon.toFixed(4)} — Markaziy reyestrga yuborildi. Xavf kuchli bo‘lsa 112 ga qo‘ng‘iroq qiling.`,
-      kind: 'emergency_incident',
-      readAt: null,
-      createdAt: nowIso,
-    };
-
+    operation: SyncOperationEntity,
+    report: CitizenReportEntity
+  ): StoreSnapshot {
+    const hasPhotos = store.attachments.some((att) => att.reportId === operation.objectId);
     return {
-      next: {
-        ...store,
-        incidents: [entity, ...store.incidents],
-        reports: nextReports,
-        notifications: [notif, ...store.notifications],
-      },
-      result: { code: entity.code, entity, queuedOffline: false },
+      ...store,
+      syncQueue: store.syncQueue.flatMap((op) => {
+        if (op.operationId !== operation.operationId) return [op];
+        return hasPhotos ? [{ ...op, action: 'upload', objectId: report.id }] : [];
+      }),
+      attachments: store.attachments.map((att) =>
+        att.reportId !== null && att.reportId === operation.objectId
+          ? { ...att, reportId: report.id }
+          : att
+      ),
+      // The author may have signed out while the report was being sent.
+      reports:
+        store.personalOwnerId === report.userId
+          ? [report, ...store.reports.filter((r) => r.id !== report.id)]
+          : store.reports,
+    };
+  },
+
+  removeAttachment(store: StoreSnapshot, attachmentId: string): StoreSnapshot {
+    return { ...store, attachments: store.attachments.filter((att) => att.id !== attachmentId) };
+  },
+
+  /** Replaces the offline copy, keeping what was read here before the server heard of it. */
+  replacePersonalData(
+    store: StoreSnapshot,
+    ownerId: string,
+    reports: CitizenReportEntity[],
+    inbox: NotificationEntity[]
+  ): StoreSnapshot {
+    const readHere = new Map(
+      store.personalOwnerId === ownerId ? store.inbox.map((n) => [n.id, n.readAt]) : []
+    );
+    return {
+      ...store,
+      personalOwnerId: ownerId,
+      reports,
+      inbox: inbox.map((n) => ({ ...n, readAt: n.readAt ?? readHere.get(n.id) ?? null })),
     };
   },
 
@@ -848,110 +762,7 @@ export const Repository = {
     };
   },
 
-  /** Settles queued citizen reports and emergency pins, which are still kept on this device only. */
-  flushLocalReports(
-    store: StoreSnapshot,
-    clearOfflineFlag = true
-  ): { next: StoreSnapshot; pushedReports: number } {
-    const pending = store.syncQueue.filter(
-      (op) => op.status === 'pending' && op.entityType !== 'infrastructure'
-    );
-    let pushedReports = 0;
-    const nowIso = currentIsoUtc();
-
-    let incidents = [...store.incidents];
-    let reports = [...store.reports];
-    let syncQueue = [...store.syncQueue];
-    const notifications = [...store.notifications];
-
-    for (const op of pending) {
-      let payload: Record<string, unknown> | null = null;
-      try {
-        payload = JSON.parse(op.payloadJson) as Record<string, unknown>;
-      } catch {
-        payload = null;
-      }
-
-      if (!payload || typeof payload !== 'object') {
-        syncQueue = syncQueue.map((item) =>
-          item.operationId === op.operationId
-            ? { ...item, status: 'conflict', errorMessage: 'Payload formati noto‘g‘ri' }
-            : item
-        );
-        continue;
-      }
-
-      if (op.entityType === 'emergency_incident') {
-        const entity = deserializeEmergencyPayload(
-          payload,
-          op.objectId ?? `emg-${makeUuid().slice(0, 6)}`,
-          nowIso
-        );
-        incidents = [entity, ...incidents.filter((o) => o.id !== entity.id)];
-        const reportId = typeof payload.report_id === 'string' ? payload.report_id : null;
-        if (reportId) {
-          reports = reports.map((r) =>
-            r.id === reportId ? { ...r, status: 'received', updatedAt: nowIso } : r
-          );
-        }
-        const reporterUserId =
-          typeof payload.reporter_user_id === 'string' ? payload.reporter_user_id : null;
-        notifications.unshift({
-          id: makeUuid(),
-          userId: reporterUserId,
-          title: `${entity.code} · ${entity.name}`,
-          body: 'Offline navbatdan markaziy reyestrga yuborildi.',
-          kind: 'emergency_synced',
-          readAt: null,
-          createdAt: nowIso,
-        });
-        syncQueue = syncQueue.filter((item) => item.operationId !== op.operationId);
-        pushedReports++;
-      } else {
-        const reportId =
-          typeof payload.report_id === 'string' ? payload.report_id : op.objectId;
-        if (reportId) {
-          reports = reports.map((r) =>
-            r.id === reportId ? { ...r, status: 'received', updatedAt: nowIso } : r
-          );
-        }
-        const userId = typeof payload.user_id === 'string' ? payload.user_id : null;
-        notifications.unshift({
-          id: makeUuid(),
-          userId,
-          title: `Murojaat yuborildi (${reportId ?? op.objectName})`,
-          body: 'Offline navbatdagi murojaat markaziy tizimga muvaffaqiyatli yuklandi.',
-          kind: 'report_synced',
-          readAt: null,
-          createdAt: nowIso,
-        });
-        syncQueue = syncQueue.filter((item) => item.operationId !== op.operationId);
-        pushedReports++;
-      }
-    }
-
-    const now = Date.now();
-    const nextPrefs: AppPreferences = {
-      ...store.preferences,
-      offlineMode: clearOfflineFlag ? false : store.preferences.offlineMode,
-      lastSyncAtMs:
-        pushedReports > 0 || clearOfflineFlag ? now : store.preferences.lastSyncAtMs,
-    };
-
-    return {
-      next: {
-        ...store,
-        preferences: nextPrefs,
-        incidents,
-        reports,
-        syncQueue,
-        notifications,
-      },
-      pushedReports,
-    };
-  },
-
-  /** Drops a refused edit, together with the files of an object that was never created. */
+  /** Drops a refused operation, together with the files of a record that was never created. */
   discardEdit(store: StoreSnapshot, operationId: string): StoreSnapshot {
     const discarded = store.syncQueue.find((op) => op.operationId === operationId);
     return {
@@ -959,7 +770,9 @@ export const Repository = {
       syncQueue: store.syncQueue.filter((op) => op !== discarded),
       attachments:
         discarded?.action === 'create'
-          ? store.attachments.filter((att) => att.objectId !== discarded.objectId)
+          ? store.attachments.filter(
+              (att) => (att.objectId ?? att.reportId) !== discarded.objectId
+            )
           : store.attachments,
     };
   },
@@ -989,12 +802,9 @@ export const Repository = {
 
   markNotificationRead(store: StoreSnapshot, id: string): StoreSnapshot {
     const nowIso = currentIsoUtc();
-    return {
-      ...store,
-      notifications: store.notifications.map((n) =>
-        n.id === id ? { ...n, readAt: n.readAt ?? nowIso } : n
-      ),
-    };
+    const mark = (n: NotificationEntity) =>
+      n.id === id ? { ...n, readAt: n.readAt ?? nowIso } : n;
+    return { ...store, notifications: store.notifications.map(mark), inbox: store.inbox.map(mark) };
   },
 
   markAllNotificationsRead(store: StoreSnapshot, account: UserAccountEntity | null): StoreSnapshot {
@@ -1004,38 +814,7 @@ export const Repository = {
       notifications: store.notifications.map((n) =>
         n.readAt || !isNotificationVisibleTo(n, account) ? n : { ...n, readAt: nowIso }
       ),
-    };
-  },
-
-  updateCitizenReportStatus(
-    store: StoreSnapshot,
-    reportId: string,
-    status: string,
-    resolution: string | null
-  ): StoreSnapshot {
-    const nowIso = currentIsoUtc();
-    const target = store.reports.find((r) => r.id === reportId);
-    if (!target) return store;
-    const cleanResolution = resolution?.trim() ? resolution.trim() : target.resolution ?? null;
-    const updated: CitizenReportEntity = {
-      ...target,
-      status,
-      resolution: cleanResolution,
-      updatedAt: nowIso,
-    };
-    const notif: NotificationEntity = {
-      id: makeUuid(),
-      userId: target.userId,
-      title: `Murojaat holati: ${status}`,
-      body: `${reportId}${cleanResolution ? ` — ${cleanResolution}` : ''}`,
-      kind: 'report_status',
-      readAt: null,
-      createdAt: nowIso,
-    };
-    return {
-      ...store,
-      reports: store.reports.map((r) => (r.id === reportId ? updated : r)),
-      notifications: [notif, ...store.notifications],
+      inbox: store.inbox.map((n) => ({ ...n, readAt: n.readAt ?? nowIso })),
     };
   },
 };

@@ -1,5 +1,7 @@
 import React from 'react';
 import { Bell, CheckCheck, Lock } from 'lucide-react';
+import { formatDateTime } from '../core/dateTime';
+import { reportNumber } from '../core/reports';
 import { L10n } from '../core/localization';
 import { useApp } from '../context/AppContext';
 import { AppRoute } from '../types/gis';
@@ -51,19 +53,30 @@ export const NotificationsScreen: React.FC<{ onNavigate: (route: AppRoute) => vo
         <div className="space-y-3">
           {notifications.map((n) => {
             const unread = !n.readAt;
+            const isReport = n.kind === 'report_update' && Boolean(n.targetId);
+            const handleClick = () => {
+              if (unread) markNotificationRead(n.id);
+              if (isReport) onNavigate({ name: 'myReports' });
+            };
             return (
               <SectionCard
                 key={n.id}
-                onClick={unread ? () => markNotificationRead(n.id) : undefined}
+                onClick={unread || isReport ? handleClick : undefined}
                 className={unread ? 'border-[var(--primary)]/60 bg-[var(--primary-container)]/25' : ''}
               >
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-extrabold text-[var(--ink)]">{n.title}</span>
+                    <span className="text-sm font-extrabold text-[var(--ink)]">
+                      {isReport
+                        ? `${L10n.text(locale, 'reportUpdatedTitle')} · ${reportNumber(n.targetId ?? '')}`
+                        : n.title}
+                    </span>
                     {unread && <span className="w-2.5 h-2.5 rounded-full bg-[var(--primary)] shrink-0" />}
                   </div>
-                  <p className="text-xs text-[var(--ink-muted)] leading-relaxed">{n.body}</p>
-                  <p className="text-[11px] font-mono text-[var(--ink-muted)]">{n.createdAt}</p>
+                  <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
+                    {isReport ? L10n.text(locale, 'reportUpdatedBody') : n.body}
+                  </p>
+                  <p className="text-[11px] font-mono text-[var(--ink-muted)]">{formatDateTime(n.createdAt)}</p>
                 </div>
               </SectionCard>
             );

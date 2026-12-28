@@ -8,7 +8,7 @@ O‘zbekiston uchun mustaqil ishlab chiqilgan **React + TypeScript + Vite + Tail
 
 - **UI va Navigatsiya**: React 19, TypeScript, Tailwind CSS v4 (yuqori kontrastli maritime-teal/navy palitra, yorug‘/qorong‘i mavzu), Lucide ikonkalari, `Noto Sans` & `Space Grotesk` shriftlari (`uz` / `ru` / `en`).
 - **Xarita va GIS**: `maplibre-gl` (OpenFreeMap / OpenStreetMap vektor tayllari) va offline rejim yoki tayl yuklanmaganda avtomatik ishga tushadigan interaktiv HTML5 Canvas kontur xaritasi (14 viloyat, Orol/Aydarko‘l konturlari, proksimallik klasterlash, chiziq/poligon geometriyalar, masofa o‘lchash, tezkor pin qo‘yish, A* maxsus texnika marshrutlash, offline tayl hududini rejalashtirish).
-- **Saqlash va offline-first**: Brauzer `localStorage` (`fvv_gis_db_v1`) — 14 hudud, 16 kategoriya, xodim reyestrining offline nusxasi (chiqishda o‘chiriladi), yuborilmagan tahrirlar navbati va versiya konflikti yechimi, qoralamalar, offline hududlar, murojaatlar, tekshiruvlar, marshrutlar, bildirishnomalar.
+- **Saqlash va offline-first**: Brauzer `localStorage` (`fvv_gis_db_v1`) — 14 hudud, 16 kategoriya, xodim reyestrining offline nusxasi (chiqishda o‘chiriladi), foydalanuvchining o‘z murojaatlari va bildirishnomalari nusxasi (bular ham), yuborilmagan tahrir va murojaatlar navbati, versiya konflikti yechimi, qoralamalar, offline hududlar, tekshiruvlar, marshrutlar.
 - **Geolokatsiya**: Brauzer Geolocation API (GPS topilmasa soxta nuqta qo‘yilmaydi, foydalanuvchiga xabar beriladi).
 
 ## Kirish
@@ -41,9 +41,11 @@ npm test          # Birlik testlari
 
 FastAPI + PostgreSQL/PostGIS API: telefon/OTP va MFA bilan kirish, serverda tekshiriladigan rollar, tasdiqlash jarayoni, audit, sinxronlash va fayl karantini.
 
-> **Serverda:** kirish, rollar, profil, xodim arizalari, obyektlar reyestri (tahrirlash, ko‘rib chiqish, nashr etish) va uning sinxronlanishi, ommaviy xarita obyektlari.
+> **Serverda:** kirish, rollar, profil, xodim arizalari, obyektlar reyestri (tahrirlash, ko‘rib chiqish, nashr etish) va uning sinxronlanishi, ommaviy xarita obyektlari, murojaatlar (favqulodda nuqtalar va rasmlar bilan), ularga javob va bildirishnomalar.
 >
-> **Hali faqat brauzerda (`localStorage`):** murojaatlar, favqulodda nuqtalar, tekshiruvlar, fayllar, marshrutlar va bildirishnomalar; ularga server ruxsatlari ishlamaydi.
+> **Hali faqat brauzerda (`localStorage`):** tekshiruvlar, obyekt fayllari, marshrutlar va ularning bildirishnomalari; ularga server ruxsatlari ishlamaydi.
+
+Murojaat yuborish uchun tizimga kirish kerak; tarmoqsiz yozilgani navbatda turadi. Murojaatlarni admin panelida ko‘rib chiqish mumkin; bildirishnomalar ilova ochiqligida har daqiqada yangilanadi. Rasm ClamAV tekshiruvidan (`CLAMAV_HOST`) o‘tmaguncha ochilmaydi.
 
 Obyektni tarmoqsiz tahrirlash mumkin, ko‘rib chiqish va nashr etish esa tarmoq talab qiladi. Nashr etilgan obyekt xodimlarga ko‘rinadi; uni fuqarolar xaritasiga chiqarish hozircha faqat API orqali. Bir nechta qismli (`Multi*`) geometriyalar xaritada chizilmaydi. Server javob bermaguncha ommaviy xaritada `SINTETIK DEMO` namunalari turadi.
 

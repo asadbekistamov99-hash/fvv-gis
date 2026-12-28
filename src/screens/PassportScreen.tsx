@@ -16,7 +16,7 @@ import {
   AppRoute,
   canAccountEditObjects,
   canAccountReviewOrPublish,
-  isLocalIncident,
+  isIncident,
 } from '../types/gis';
 import { ReviewActions } from '../components/ReviewActions';
 import {
@@ -70,7 +70,7 @@ export const PassportScreen: React.FC<{
   const parsedGeom = GeoUtils.parseGeoJson(obj.geometryJson);
   const coord = parsedGeom ? representativePoint(parsedGeom) : null;
   const isReviewer = canAccountReviewOrPublish(state.account);
-  const isRegistryObject = !isLocalIncident(obj.id);
+  const isRegistryObject = !isIncident(obj.id);
   const canEdit = isRegistryObject && canAccountEditObjects(state.account);
   const lacksMeasurement = obj.categoryId === 'fire_hydrant' && !passport.measurement_date;
   const fields = passportFieldsFor(obj.categoryId);

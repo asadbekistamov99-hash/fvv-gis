@@ -1,5 +1,6 @@
 const MAX_IMAGE_SIDE_PX = 1280;
 const JPEG_QUALITY = 0.72;
+const UPLOAD_TYPES = ['image/jpeg', 'image/png'];
 
 function readAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -27,8 +28,21 @@ export async function readAttachmentFile(file: File): Promise<string> {
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     bitmap.close();
     const compressed = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
-    return compressed.length < original.length ? compressed : original;
+    // The server accepts no other image types.
+    const isAccepted = UPLOAD_TYPES.includes(file.type);
+    return compressed.length < original.length || !isAccepted ? compressed : original;
   } catch {
     return original;
   }
+}
+
+/** False for a photo the browser could not decode and convert, such as HEIC. */
+export function isUploadablePhoto(dataUrl: string): boolean {
+  return UPLOAD_TYPES.some((type) => dataUrl.startsWith(`data:${type};base64,`));
+}
+
+export function dataUrlToBlob(dataUrl: string): Blob {
+  const [head, data] = dataUrl.split(',', 2);
+  const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+  return new Blob([bytes], { type: head.slice('data:'.length).split(';')[0] });
 }

@@ -1,15 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { InfrastructureObjectEntity, SyncOperationEntity, UserAccountEntity, isNotificationVisibleTo } from '../types/gis';
+import { CitizenReportEntity, InfrastructureObjectEntity, SyncOperationEntity, UserAccountEntity, isNotificationVisibleTo } from '../types/gis';
 import {
   Repository,
   StoreSnapshot,
   findObjectWithQueuedEdits,
   loadStore,
   migrateLocalRegistry,
+  migrateLocalReports,
   nextQueuedEdit,
+  nextQueuedReport,
+  queuedReports,
   saveStore,
 } from './repository';
+import { toIncident } from '../core/reports';
 import { applyPassportFields } from '../core/passportFields';
 
 // localStorage is absent in Node, so this yields the untouched demo seed.
@@ -76,30 +80,117 @@ test('saveStore reports a refused write', () => {
   assert.equal(saveStore(seed()), false);
 });
 
+const reportParams = {
+  category: 'other',
+  description: 'something broke',
+  regionId: 'UZ-TK',
+  location: { lat: 41.3, lon: 69.2 },
+  photos: [{ name: 'a.jpg', dataUrl: 'data:image/jpeg;base64,/9j/' }],
+};
+const serverReport: CitizenReportEntity = {
+  id: 'report-1',
+  userId: 'acc-citizen-1',
+  category: 'other',
+  description: 'something broke',
+  regionId: 'UZ-TK',
+  geometryJson: null,
+  contactPhone: null,
+  status: 'received',
+  resolution: null,
+  isSynthetic: true,
+  reportedAt: null,
+  createdAt: '2026-12-28T10:00:00Z',
+  updatedAt: '2026-12-28T10:00:00Z',
+};
+
 test('records of a local account follow its phone number to the server account', () => {
   const store = seed();
   const local = accountByPhone(store, '+998900000001');
   const server = { ...local, id: 'server-id' };
-  const queued = Repository.submitCitizenReport(store, {
-    userId: local.id,
-    category: 'other',
-    description: 'x',
-    regionId: 'UZ-TK',
-    location: null,
-    contactPhone: null,
-    attachmentCount: 0,
-    isOffline: true,
-  }).next;
+  const queued = Repository.queueReport(store, reportParams, local).next;
 
   const adopted = Repository.adoptLocalRecords(queued, server);
-  const owned = (s: StoreSnapshot, id: string) => s.reports.filter((r) => r.userId === id).length;
-  assert.equal(owned(adopted, local.id), 0);
-  assert.equal(owned(adopted, server.id), owned(queued, local.id));
-  assert.equal(JSON.parse(adopted.syncQueue[0].payloadJson).user_id, server.id);
+  assert.equal(adopted.syncQueue[0].ownerId, server.id);
   assert.equal(Repository.adoptLocalRecords(adopted, server), adopted);
 
   const stranger = { ...server, id: 'other', phone: '+998901112233' };
-  assert.deepEqual(Repository.adoptLocalRecords(adopted, stranger).reports, adopted.reports);
+  const other = Repository.adoptLocalRecords(adopted, stranger);
+  assert.equal(nextQueuedReport(other.syncQueue, stranger, NONE), null);
+  assert.deepEqual(queuedReports(other.syncQueue, stranger), []);
+});
+
+test('a sent report keeps its place in the queue until its photos are uploaded', () => {
+  const store = { ...seed(), personalOwnerId: 'acc-citizen-1' };
+  const author = accountByPhone(store, '+998900000001');
+  const { next, operation } = Repository.queueReport(store, reportParams, author);
+  assert.deepEqual(queuedReports(next.syncQueue, author).map((r) => r.status), ['queued_offline']);
+
+  const settled = Repository.settleReport(next, operation, serverReport);
+  assert.deepEqual(settled.syncQueue.map((op) => [op.action, op.objectId]), [['upload', 'report-1']]);
+  assert.deepEqual(settled.attachments.map((a) => a.reportId), ['report-1']);
+  assert.deepEqual(settled.reports, [serverReport]);
+  assert.deepEqual(queuedReports(settled.syncQueue, author), []);
+
+  const withoutPhotos = Repository.queueReport(store, { ...reportParams, photos: [] }, author);
+  const done = Repository.settleReport(withoutPhotos.next, withoutPhotos.operation, serverReport);
+  assert.equal(done.syncQueue.length, 0);
+  // Signed out while it was being sent: the answer must not stay on the device.
+  const signedOut = { ...next, personalOwnerId: null };
+  assert.deepEqual(Repository.settleReport(signedOut, operation, serverReport).reports, []);
+});
+
+test('a discarded report takes its photos with it', () => {
+  const store = seed();
+  const { next, operation } = Repository.queueReport(store, reportParams, accountByPhone(store, '+998900000001'));
+  const discarded = Repository.discardEdit(next, operation.operationId);
+  assert.deepEqual([discarded.syncQueue.length, discarded.attachments.length], [0, 0]);
+});
+
+test('a notification read offline stays read, but only for the account that read it', () => {
+  const item = { id: 'n', userId: 'a', title: '', body: '', kind: 'x', readAt: null, createdAt: '' };
+  const loaded = Repository.replacePersonalData(seed(), 'a', [], [item]);
+  const read = Repository.markNotificationRead(loaded, 'n');
+  assert.ok(Repository.replacePersonalData(read, 'a', [], [item]).inbox[0].readAt);
+  assert.equal(Repository.replacePersonalData(read, 'b', [], [item]).inbox[0].readAt, null);
+});
+
+test('reports that never left the browser are queued for the server', () => {
+  const store = seed();
+  const old = (id: string, userId: string, status: string) => ({ ...serverReport, id, userId, status });
+  const { reports, syncQueue } = migrateLocalReports({
+    ...store,
+    reports: [
+      old('rep-1', 'acc-citizen-1', 'received'),
+      { ...old('rep-emg-1', 'guest-emergency', 'queued_offline'), category: 'gas_pipeline', geometryJson: '{' },
+      old('rep-2', 'acc-citizen-1', 'closed'),
+      old('rep-demo-1', 'acc-citizen-1', 'in_progress'),
+    ],
+  });
+  assert.deepEqual(reports, []);
+  assert.deepEqual(
+    syncQueue?.map((op) => [op.entityType, op.ownerId, JSON.parse(op.payloadJson).category]),
+    [
+      ['citizen_report', 'acc-citizen-1', 'other'],
+      ['emergency_incident', null, 'emergency:gas_pipeline'],
+    ]
+  );
+  assert.equal(JSON.parse(syncQueue?.[0].payloadJson ?? '').reported_at, serverReport.createdAt);
+});
+
+test('only an open emergency report with a place is shown on the map', () => {
+  const pin = {
+    ...serverReport,
+    category: 'emergency:gas_pipeline',
+    description: 'Gas: near the school',
+    geometryJson: serverObject.geometryJson,
+  };
+  assert.deepEqual(
+    [toIncident(pin)?.categoryId, toIncident(pin)?.name],
+    ['gas_pipeline', 'Gas']
+  );
+  assert.equal(toIncident({ ...pin, status: 'resolved' }), null);
+  assert.equal(toIncident({ ...pin, category: 'other' }), null);
+  assert.equal(toIncident({ ...pin, geometryJson: null }), null);
 });
 
 test('notifications reach only their audience', () => {
@@ -199,11 +290,10 @@ test('a district is dropped when the object moves to another region', () => {
 test('objects of the old local registry become queued creations', () => {
   const local = { ...serverObject, id: 'obj-1', passportJson: '{"schema_version":1,"owner_org":"X"}' };
   const migrated = migrateLocalRegistry({
-    infrastructure: [local, { ...serverObject, id: 'demo-obj-1' }, { ...serverObject, id: 'emg-1' }],
+    infrastructure: [local, { ...serverObject, id: 'demo-obj-1' }],
     syncQueue: [],
   });
   assert.deepEqual(migrated.infrastructure, []);
-  assert.deepEqual(migrated.incidents?.map((o) => o.id), ['emg-1']);
   assert.deepEqual(migrated.syncQueue?.map((op) => [op.action, op.objectId]), [['create', 'obj-1']]);
   assert.deepEqual(JSON.parse(migrated.syncQueue?.[0].payloadJson ?? '').passport, {
     notes: 'owner_org: X',
@@ -224,22 +314,4 @@ test('passport values the form did not change are sent back exactly', () => {
     flow_lps: 13,
     material: null,
   });
-});
-
-test('an emergency pin keeps only a measured accuracy', () => {
-  const submit = (pinAccuracyM: number | null) =>
-    Repository.submitEmergencyIncident(seed(), {
-      pinLocation: { lat: 39.65, lon: 66.96 },
-      pinAccuracyM,
-      currentUserLocation: null,
-      categoryId: 'other',
-      hazardTitle: 'x',
-      notes: '',
-      regionId: 'UZ-SA',
-      reporterUserId: null,
-      reporterPhone: null,
-      isOffline: false,
-    }).result.entity?.accuracyM;
-  assert.equal(submit(null), null);
-  assert.equal(submit(42), 42);
 });

@@ -99,10 +99,10 @@ export function canAccountEditObjects(acc: UserAccountEntity | null | undefined)
   return isAccountEmployee(acc) && acc?.role !== 'data_reviewer';
 }
 
-/** Registry edits wait for their author: another account on this device neither sees nor sends them. */
+/** Queued work waits for its author: another account on this device neither sees nor sends it. */
 export function isOwnOperation(op: SyncOperationEntity, account: UserAccountEntity | null): boolean {
-  if (op.entityType !== 'infrastructure') return true;
-  return isAccountEmployee(account) && (op.ownerId ?? account?.id) === account?.id;
+  if (!account || (op.entityType === 'infrastructure' && !isAccountEmployee(account))) return false;
+  return (op.ownerId ?? account.id) === account.id;
 }
 
 export function canAccountReviewOrPublish(acc: UserAccountEntity | null | undefined): boolean {
@@ -132,8 +132,8 @@ export interface InfrastructureObjectEntity {
   isSynthetic: boolean;
 }
 
-/** Emergency pins are kept on this device; the registry on the server does not hold them. */
-export function isLocalIncident(objectId: string): boolean {
+/** Markers of emergency reports, which are not registry objects. */
+export function isIncident(objectId: string): boolean {
   return objectId.startsWith('emg-');
 }
 
@@ -160,9 +160,11 @@ export interface CitizenReportEntity {
   geometryJson: string | null;
   contactPhone: string | null;
   status: string;
-  resolution?: string | null;
-  attachmentCount: number;
+  /** Staff's answer to the reporter. */
+  resolution: string | null;
   isSynthetic: boolean;
+  /** When it was written, by the reporter's clock; `createdAt` is when the server received it. */
+  reportedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -194,7 +196,7 @@ export interface SyncOperationEntity {
   payloadJson: string;
   /** 'conflict' covers every edit the server refused, not only version conflicts. */
   status: 'pending' | 'conflict' | 'settled';
-  /** Whose registry edit this is; null for edits queued before owners were recorded. */
+  /** Whose record this is; null for those queued before owners were recorded. */
   ownerId?: string | null;
   /** Sent at least once without an answer, so the server may already have applied it. */
   attempted?: boolean;
@@ -210,6 +212,8 @@ export interface NotificationEntity {
   title: string;
   body: string;
   kind: string;
+  /** The record it is about, for notifications from the server. */
+  targetId?: string | null;
   readAt: string | null;
   createdAt: string;
 }
@@ -339,12 +343,6 @@ export interface OtpChallenge {
   phone: string;
   /** Sent back only by a development server; otherwise the code arrives by SMS. */
   devOtp: string | null;
-}
-
-export interface EmergencySubmissionResult {
-  code: string;
-  entity: InfrastructureObjectEntity | null;
-  queuedOffline: boolean;
 }
 
 export type BaseMapType = 'standard' | 'satellite' | 'terrain';

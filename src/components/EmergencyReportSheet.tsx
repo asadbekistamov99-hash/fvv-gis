@@ -39,6 +39,8 @@ interface EmergencyReportSheetProps {
   regions: RegionEntity[];
   submitting: boolean;
   isOffline: boolean;
+  /** Set for a guest, who has to sign in before the server takes a report. */
+  onSignIn: (() => void) | null;
   onRequestCaptureGps: () => void;
   onClearPin: () => void;
   onSubmitIncident: (
@@ -57,6 +59,7 @@ export const EmergencyReportSheet: React.FC<EmergencyReportSheetProps> = ({
   regions,
   submitting,
   isOffline,
+  onSignIn,
   onRequestCaptureGps,
   onClearPin,
   onSubmitIncident,
@@ -107,7 +110,13 @@ export const EmergencyReportSheet: React.FC<EmergencyReportSheetProps> = ({
           </button>
         </div>
 
-        {isOffline && (
+        {onSignIn && (
+          <p className="text-xs font-semibold text-[var(--ink)]">
+            {L10n.text(locale, 'emergencySignInHint')}
+          </p>
+        )}
+
+        {isOffline && !onSignIn && (
           <div
             data-testid="emergency_offline_queue_notice"
             className="rounded-xl bg-[var(--tertiary-container)]/80 border border-[var(--tertiary)] p-3 flex items-center gap-2.5"
@@ -226,20 +235,27 @@ export const EmergencyReportSheet: React.FC<EmergencyReportSheetProps> = ({
           <button
             type="button"
             disabled={submitting}
-            onClick={() =>
+            onClick={() => {
+              if (onSignIn) {
+                onSignIn();
+                return;
+              }
               onSubmitIncident(
                 selectedPreset.categoryId,
                 L10n.text(locale, selectedPreset.labelKey),
                 notes,
                 resolvedRegionId
-              )
-            }
+              );
+            }}
             data-testid="emergency_submit_button"
             className="flex-[1.4] h-12 rounded-xl bg-[var(--error)] text-white text-sm font-bold flex items-center justify-center gap-2 hover:opacity-95 cursor-pointer disabled:opacity-50"
           >
             {isOffline ? <CloudUpload className="w-4 h-4" /> : <Send className="w-4 h-4" />}
             <span>
-              {L10n.text(locale, isOffline ? 'emergencySaveOfflineCta' : 'emergencySubmitCta')}
+              {L10n.text(
+                locale,
+                onSignIn ? 'login' : isOffline ? 'emergencySaveOfflineCta' : 'emergencySubmitCta'
+              )}
             </span>
           </button>
         </div>

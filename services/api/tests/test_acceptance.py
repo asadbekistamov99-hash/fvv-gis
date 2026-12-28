@@ -379,6 +379,24 @@ def test_upload_quarantine_and_object_authorization(client, db, monkeypatch, tmp
         assert "private.png" not in denied.text
 
 
+def test_report_answer_reaches_its_author_and_a_repeat_creates_no_duplicate(client, db):
+    _, author = _actor(db, role="citizen")
+    _, admin = _actor(db, role="system_administrator")
+    body = {"category": "emergency:gas_pipeline", "description": "SYNTHETIC QA queued report", "region_id": "UZ-TK",
+            "reported_at": "2026-12-01T08:00:00Z", "is_synthetic": True}
+    headers = {**author, "Idempotency-Key": str(uuid4())}
+    record, repeated = (client.post("/api/v1/reports", json=body, headers=headers).json() for _ in range(2))
+    assert record["id"] == repeated["id"]
+    assert record["reported_at"].startswith("2026-12-01T08:00:00")
+    updated = client.patch(f"/api/v1/reports/{record['id']}", headers=admin,
+                           json={"status": "resolved", "resolution": "SYNTHETIC QA repaired"})
+    assert updated.status_code == 200, updated.text
+    mine = client.get("/api/v1/reports/my", headers=author).json()["items"]
+    assert [(row["status"], row["resolution"]) for row in mine] == [("resolved", "SYNTHETIC QA repaired")]
+    notices = client.get("/api/v1/notifications", headers=author).json()["items"]
+    assert [row["target_id"] for row in notices if row["kind"] == "report_update"] == [record["id"]]
+
+
 def test_citizens_can_only_track_their_own_reports(client, db):
     _, author = _actor(db, role="citizen")
     _, stranger = _actor(db, role="citizen")

@@ -8,10 +8,15 @@ import {
   Trash2,
 } from 'lucide-react';
 import { localizedRegionName } from '../core/geoUtils';
+import { isUploadablePhoto, readAttachmentFile } from '../core/attachmentFile';
+import { userSession } from '../core/authSession';
+import { formatDateTime } from '../core/dateTime';
+import { REPORT_CATEGORIES, reportCategoryLabel, reportNumber } from '../core/reports';
 import { requestBrowserGpsFix } from '../core/locationHelper';
 import { L10n } from '../core/localization';
 import { useApp } from '../context/AppContext';
 import { AppRoute, GeoPoint } from '../types/gis';
+import { ReportFiles } from '../components/ReportFiles';
 import {
   EmptyPanel,
   SectionCard,
@@ -19,16 +24,8 @@ import {
   SyntheticBadge,
 } from '../components/CommonComponents';
 
-const REPORT_CATEGORIES = [
-  { id: 'infrastructure_fault', uz: 'Infratuzilma nosozligi', ru: 'Неисправность объекта', en: 'Infrastructure fault' },
-  { id: 'fire', uz: 'Yong‘in xavfi', ru: 'Пожарная опасность', en: 'Fire hazard' },
-  { id: 'flood', uz: 'Suv toshqini / Sizib chiqish', ru: 'Подтопление / Утечка', en: 'Flood / Leak' },
-  { id: 'gas_leak', uz: 'Gaz hidi / Quvur', ru: 'Запах газа / Трубопровод', en: 'Gas leak / Pipeline' },
-  { id: 'other', uz: 'Boshqa', ru: 'Другое', en: 'Other' },
-];
-
 export const ReportScreen: React.FC<{ onSubmitted: () => void }> = ({ onSubmitted }) => {
-  const { state, regions, submitCitizenReport, showMessage } = useApp();
+  const { state, regions, submitReport, showMessage } = useApp();
   const locale = state.locale;
 
   const [category, setCategory] = useState(REPORT_CATEGORIES[0].id);
@@ -38,6 +35,7 @@ export const ReportScreen: React.FC<{ onSubmitted: () => void }> = ({ onSubmitte
   const [gpsLocation, setGpsLocation] = useState<GeoPoint | null>(null);
   const [photos, setPhotos] = useState<{ name: string; dataUrl: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
 
   const handleToggleGps = async (checked: boolean) => {
     setIncludeLocation(checked);
@@ -52,22 +50,18 @@ export const ReportScreen: React.FC<{ onSubmitted: () => void }> = ({ onSubmitte
     }
   };
 
-  const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files) return;
-    Array.from(files).forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          setPhotos((prev) => [...prev, { name: file.name, dataUrl: reader.result as string }]);
-        }
-      };
-      reader.readAsDataURL(file);
-    });
+  const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
     e.target.value = '';
+    const read = await Promise.all(
+      files.map(async (file) => ({ name: file.name, dataUrl: await readAttachmentFile(file) }))
+    );
+    const usable = read.filter((photo) => isUploadablePhoto(photo.dataUrl));
+    setPhotos((prev) => [...prev, ...usable]);
+    if (usable.length < read.length) showMessage(L10n.text(locale, 'photoRefusedMsg'));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     const trimmed = description.trim();
@@ -87,21 +81,22 @@ export const ReportScreen: React.FC<{ onSubmitted: () => void }> = ({ onSubmitte
       return;
     }
 
-    submitCitizenReport(
+    setSending(true);
+    const result = await submitReport({
       category,
-      trimmed,
+      description: trimmed,
       regionId,
-      includeLocation ? gpsLocation : null,
-      photos.length,
-      (rep) => {
-        showMessage(
-          rep.status === 'queued_offline'
-            ? L10n.text(locale, 'emergencyQueuedMsg')
-            : `${L10n.text(locale, 'received')} · ${rep.id}`
-        );
-        onSubmitted();
-      }
+      location: includeLocation ? gpsLocation : null,
+      photos,
+    });
+    setSending(false);
+    if (!result) return;
+    showMessage(
+      result.status === 'queued'
+        ? L10n.text(locale, 'emergencyQueuedMsg')
+        : `${L10n.text(locale, 'received')} · ${reportNumber(result.reportId)}`
     );
+    onSubmitted();
   };
 
   return (
@@ -114,7 +109,7 @@ export const ReportScreen: React.FC<{ onSubmitted: () => void }> = ({ onSubmitte
       </div>
 
       <SectionCard title={L10n.text(locale, 'newReport')}>
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <div>
             <label className="block text-xs font-semibold text-[var(--ink-muted)] mb-1">
               {L10n.text(locale, 'category')}
@@ -192,7 +187,8 @@ export const ReportScreen: React.FC<{ onSubmitted: () => void }> = ({ onSubmitte
                 type="file"
                 accept="image/*"
                 multiple
-                onChange={handlePhotoSelect}
+                onChange={(e) => void handlePhotoSelect(e)}
+                data-testid="report_photo_input"
                 className="hidden"
               />
             </label>
@@ -225,8 +221,9 @@ export const ReportScreen: React.FC<{ onSubmitted: () => void }> = ({ onSubmitte
 
           <button
             type="submit"
+            disabled={sending}
             data-testid="report_submit_button"
-            className="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-95 cursor-pointer"
+            className="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-sm font-bold inline-flex items-center justify-center gap-2 hover:opacity-95 cursor-pointer disabled:opacity-50"
           >
             <Send className="w-4 h-4" />
             <span>{L10n.text(locale, 'send')}</span>
@@ -240,7 +237,7 @@ export const ReportScreen: React.FC<{ onSubmitted: () => void }> = ({ onSubmitte
 export const MyReportsScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
   onNavigate,
 }) => {
-  const { state, myReports } = useApp();
+  const { state, categories, myReports } = useApp();
   const locale = state.locale;
 
   return (
@@ -262,13 +259,18 @@ export const MyReportsScreen: React.FC<{ onNavigate: (route: AppRoute) => void }
         <EmptyPanel locale={locale} />
       ) : (
         <div className="space-y-3">
-          {myReports.map((rep) => (
+          {myReports.map((rep) => {
+            const isUnsent = rep.status === 'queued_offline' || rep.status === 'conflict';
+            return (
             <SectionCard key={rep.id}>
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-black text-[var(--primary)]">{rep.id}</span>
+                  <span className="text-xs font-black text-[var(--primary)]">
+                    {isUnsent ? '' : `${reportNumber(rep.id)} · `}
+                    {reportCategoryLabel(locale, rep.category, categories)}
+                  </span>
                   <span className="text-[11px] font-mono text-[var(--ink-muted)]">
-                    {rep.createdAt.slice(0, 10)}
+                    {formatDateTime(rep.reportedAt ?? rep.createdAt)}
                   </span>
                 </div>
                 <p className="text-sm font-semibold text-[var(--ink)]">{rep.description}</p>
@@ -281,10 +283,12 @@ export const MyReportsScreen: React.FC<{ onNavigate: (route: AppRoute) => void }
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <StatusPill value={rep.status} locale={locale} />
                   {rep.isSynthetic && <SyntheticBadge locale={locale} />}
+                  {!isUnsent && <ReportFiles reportId={rep.id} session={userSession} />}
                 </div>
               </div>
             </SectionCard>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
