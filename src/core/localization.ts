@@ -738,6 +738,18 @@ const STRINGS: Record<string, Record<AppLocale, string>> = {
     en: 'Powered by Google Maps Platform (Satellite Hybrid, Live Traffic, Transit, Bicycling & Street View 360°) with automatic offline fallback.',
   },
   liveTrafficLabel: { uz: 'Jonli trafik', ru: 'Пробки онлайн', en: 'Live traffic' },
+  demoTrafficLabel: { uz: 'Trafik (demo)', ru: 'Пробки (демо)', en: 'Traffic (demo)' },
+  gpsUnavailableMsg: {
+    uz: 'GPS joylashuvi aniqlanmadi. Ruxsatni tekshiring yoki nuqtani qo‘lda belgilang.',
+    ru: 'Не удалось определить GPS. Проверьте разрешение или укажите точку вручную.',
+    en: 'GPS location unavailable. Check the permission or set the point manually.',
+  },
+  storageFullMsg: {
+    uz: 'Qurilma xotirasi to‘ldi — oxirgi o‘zgarish saqlanmadi. Biriktirmalarni kamaytiring.',
+    ru: 'Хранилище заполнено — последнее изменение не сохранено. Уменьшите вложения.',
+    en: 'Device storage is full — the last change was not saved. Reduce attachments.',
+  },
+  fileReadFailedMsg: { uz: 'fayl o‘qilmadi', ru: 'не удалось прочитать файл', en: 'could not read file' },
   trafficFast: { uz: 'Tez', ru: 'Быстро', en: 'Fast' },
   trafficSlow: { uz: 'Sekin', ru: 'Медленно', en: 'Slow' },
 };

@@ -43,6 +43,7 @@ function buildSatelliteStyleSpec(darkTheme: boolean): StyleSpecification {
         ],
         tileSize: 256,
         maxzoom: 19,
+        attribution: 'Powered by Esri | Esri, Maxar, Earthstar Geographics',
       },
     },
     layers: [
@@ -475,7 +476,7 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
           [53.5, 35.0],
           [75.5, 47.5],
         ],
-        attributionControl: false,
+        attributionControl: { compact: false },
       });
     } catch {
       propsRef.current.onMapLoadFailed();

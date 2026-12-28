@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { GeoUtils, allGeometryPoints, localizedCategoryName, localizedRegionName } from '../core/geoUtils';
+import { readAttachmentFile } from '../core/attachmentFile';
 import { requestBrowserGpsFix } from '../core/locationHelper';
 import { L10n } from '../core/localization';
 import { useApp } from '../context/AppContext';
@@ -92,7 +93,7 @@ export const ObjectFormScreen: React.FC<{
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [operationalStatus, setOperationalStatus] = useState('working');
-  const [accuracyM, setAccuracyM] = useState<number | null>(8.0);
+  const [accuracyM, setAccuracyM] = useState<number | null>(null);
   const [techFields, setTechFields] = useState<Record<string, string>>({});
   const [attachments, setAttachments] = useState<{ filename: string; uriString: string }[]>([]);
   const [pickerViewport, setPickerViewport] = useState<MapViewport>({
@@ -101,8 +102,11 @@ export const ObjectFormScreen: React.FC<{
     zoom: 6.5,
   });
 
-  // Load existing object or saved draft on mount / objectId change
+  // Load once per form: later store changes (saving a draft, background sync) must not reset the user's input
+  const loadedDraftIdRef = useRef<string | null>(null);
   useEffect(() => {
+    if (loadedDraftIdRef.current === draftId) return;
+    loadedDraftIdRef.current = draftId;
     const rawDraft = getDraft(draftId);
     if (rawDraft && !existingObj) {
       try {
@@ -219,6 +223,10 @@ export const ObjectFormScreen: React.FC<{
 
   const handleCaptureGps = async () => {
     const fix = await requestBrowserGpsFix();
+    if (!fix) {
+      showMessage(L10n.text(locale, 'gpsUnavailableMsg'));
+      return;
+    }
     setLatInput(fix.point.lat.toFixed(5));
     setLonInput(fix.point.lon.toFixed(5));
     setAccuracyM(fix.accuracyMeters);
@@ -235,6 +243,7 @@ export const ObjectFormScreen: React.FC<{
     const lon = Number(lonInput);
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
     const pt = { lat, lon };
+    setAccuracyM(null);
     if (geomType === 'Point') {
       setVertices([pt]);
     } else {
@@ -247,13 +256,9 @@ export const ObjectFormScreen: React.FC<{
     const files = e.target.files;
     if (!files || files.length === 0) return;
     Array.from(files).forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          setAttachments((prev) => [...prev, { filename: file.name, uriString: reader.result as string }]);
-        }
-      };
-      reader.readAsDataURL(file);
+      readAttachmentFile(file)
+        .then((uriString) => setAttachments((prev) => [...prev, { filename: file.name, uriString }]))
+        .catch(() => showMessage(`${file.name}: ${L10n.text(locale, 'fileReadFailedMsg')}`));
     });
     e.target.value = '';
   };
@@ -281,6 +286,7 @@ export const ObjectFormScreen: React.FC<{
       accuracyM,
       attachments,
     });
+    if (!res) return;
     showMessage(
       res.queued
         ? L10n.text(locale, 'queued_offline')
@@ -433,6 +439,7 @@ export const ObjectFormScreen: React.FC<{
                 onMarkerTap={() => {}}
                 onClusterTap={() => {}}
                 onMapTap={(pt) => {
+                  setAccuracyM(null);
                   setLatInput(pt.lat.toFixed(5));
                   setLonInput(pt.lon.toFixed(5));
                   if (geomType === 'Point') {

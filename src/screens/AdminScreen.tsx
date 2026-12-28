@@ -243,6 +243,7 @@ export const AdminScreen: React.FC<{
               <div className="flex-1 overflow-y-auto">
                 {subView.kind === 'objectForm' && (
                   <ObjectFormScreen
+                    key={subView.objectId ?? 'new-object'}
                     objectId={subView.objectId}
                     onNavigate={handleInternalNavigate}
                     onDone={(savedId) => setSubView({ kind: 'passport', objectId: savedId })}

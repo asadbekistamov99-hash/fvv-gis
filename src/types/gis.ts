@@ -184,6 +184,19 @@ export interface NotificationEntity {
   createdAt: string;
 }
 
+/**
+ * Personal notifications go to their recipient only. Unaddressed ones are staff
+ * broadcasts, except for general system messages.
+ */
+export function isNotificationVisibleTo(
+  notification: NotificationEntity,
+  account: UserAccountEntity | null
+): boolean {
+  if (!account) return false;
+  if (notification.userId !== null) return notification.userId === account.id;
+  return notification.kind === 'system' || isAccountEmployee(account);
+}
+
 export interface ObjectAttachmentEntity {
   id: string;
   objectId: string | null;

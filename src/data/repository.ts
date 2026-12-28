@@ -15,7 +15,9 @@ import {
   SyncOperationEntity,
   UserAccountEntity,
   isAccountEmployee,
+  isNotificationVisibleTo,
 } from '../types/gis';
+import { ADMIN_ACCOUNT_ID } from '../core/adminSession';
 import { GeoUtils, representativePoint } from '../core/geoUtils';
 import { OfflineAreaRecord } from '../core/offlineMapManager';
 import { SeedData } from './seedData';
@@ -108,11 +110,13 @@ export function loadStore(): StoreSnapshot {
   return initial;
 }
 
-export function saveStore(snapshot: StoreSnapshot): void {
+/** Returns false when the browser refused the write (usually the storage quota). */
+export function saveStore(snapshot: StoreSnapshot): boolean {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+    return true;
   } catch {
-    // ignore quota errors gracefully
+    return false;
   }
 }
 
@@ -137,7 +141,9 @@ export function serializeObjectPayload(e: InfrastructureObjectEntity): string {
 function deserializeObjectPayload(
   obj: Record<string, unknown>,
   id: string,
-  version: number
+  version: number,
+  updatedAtIso: string,
+  isPublicProjected: boolean
 ): InfrastructureObjectEntity {
   const districtRaw = typeof obj.district_id === 'string' ? obj.district_id : '';
   return {
@@ -158,10 +164,35 @@ function deserializeObjectPayload(
     version,
     passportJson: typeof obj.passport_json === 'string' ? obj.passport_json : '{"schema_version":1}',
     accuracyM: typeof obj.accuracy_m === 'number' ? obj.accuracy_m : null,
-    updatedAt: currentIsoUtc(),
+    updatedAt: updatedAtIso,
     isSynthetic: true,
-    isPublicProjected: false,
+    isPublicProjected,
   };
+}
+
+function isPendingObjectEdit(op: SyncOperationEntity, objectId: string): boolean {
+  return op.status === 'pending' && op.entityType === 'infrastructure' && op.objectId === objectId;
+}
+
+/** The registry object as the user last saved it, including edits still waiting in the offline queue. */
+export function findObjectWithQueuedEdits(
+  store: Pick<StoreSnapshot, 'infrastructure' | 'syncQueue'>,
+  objectId: string
+): InfrastructureObjectEntity | null {
+  const stored = store.infrastructure.find((o) => o.id === objectId) ?? null;
+  const op = store.syncQueue.find((item) => isPendingObjectEdit(item, objectId));
+  if (!op) return stored;
+  try {
+    return deserializeObjectPayload(
+      JSON.parse(op.payloadJson) as Record<string, unknown>,
+      objectId,
+      (stored?.version ?? 0) + 1,
+      op.createdAt,
+      stored?.isPublicProjected ?? false
+    );
+  } catch {
+    return stored;
+  }
 }
 
 function serializeEmergencyPayload(
@@ -222,7 +253,8 @@ function deserializeEmergencyPayload(
 export const Repository = {
   requestLoginOtp(store: StoreSnapshot, phone: string): { ok: true; challenge: OtpChallenge } | { ok: false; error: string } {
     const cleanPhone = phone.trim();
-    const account = store.accounts.find((a) => a.phone === cleanPhone);
+    // The admin panel account is only reachable through its own password form.
+    const account = store.accounts.find((a) => a.phone === cleanPhone && a.id !== ADMIN_ACCOUNT_ID);
     if (!account) {
       return {
         ok: false,
@@ -340,7 +372,11 @@ export const Repository = {
     const existing = params.existingId
       ? store.infrastructure.find((o) => o.id === params.existingId) ?? null
       : null;
-    const targetId = existing?.id ?? `obj-${makeUuid().slice(0, 8)}`;
+    // An object created offline exists only in the queue, so keep the requested id.
+    const targetId = params.existingId ?? `obj-${makeUuid().slice(0, 8)}`;
+    // This save already contains any earlier queued edit of the same object, so it replaces it.
+    const supersededOp = store.syncQueue.find((op) => isPendingObjectEdit(op, targetId));
+    const remainingQueue = store.syncQueue.filter((op) => op !== supersededOp);
     const nextVersion = (existing?.version ?? 0) + 1;
     const entity: InfrastructureObjectEntity = {
       id: targetId,
@@ -384,14 +420,14 @@ export const Repository = {
         action: existing == null ? 'create' : 'update',
         objectId: targetId,
         objectName: params.name.trim(),
-        expectedVersion: existing?.version ?? null,
+        expectedVersion: supersededOp ? supersededOp.expectedVersion : existing?.version ?? null,
         payloadJson: serializeObjectPayload(entity),
         status: 'pending',
         createdAt: nowIso,
       };
       const next: StoreSnapshot = {
         ...store,
-        syncQueue: [op, ...store.syncQueue],
+        syncQueue: [op, ...remainingQueue],
         attachments: [...newAtts, ...store.attachments],
         drafts: nextDrafts,
       };
@@ -402,6 +438,7 @@ export const Repository = {
     const next: StoreSnapshot = {
       ...store,
       infrastructure: nextInfra,
+      syncQueue: remainingQueue,
       attachments: [...newAtts, ...store.attachments],
       drafts: nextDrafts,
     };
@@ -589,6 +626,7 @@ export const Repository = {
     store: StoreSnapshot,
     params: {
       pinLocation: GeoPoint;
+      pinAccuracyM: number | null;
       currentUserLocation: GeoPoint | null;
       categoryId: string;
       hazardTitle: string;
@@ -635,7 +673,7 @@ export const Repository = {
       sensitivity: 'public_projected',
       version: 1,
       passportJson: JSON.stringify(passportMap),
-      accuracyM: params.currentUserLocation ? 5.0 : 15.0,
+      accuracyM: params.pinAccuracyM,
       updatedAt: nowIso,
       isSynthetic: true,
       isPublicProjected: true,
@@ -946,7 +984,9 @@ export const Repository = {
         const entity = deserializeObjectPayload(
           payload,
           op.objectId ?? `obj-${makeUuid().slice(0, 8)}`,
-          (existing?.version ?? 0) + 1
+          (existing?.version ?? 0) + 1,
+          nowIso,
+          existing?.isPublicProjected ?? false
         );
         infrastructure = [entity, ...infrastructure.filter((o) => o.id !== entity.id)];
         syncQueue = syncQueue.filter((item) => item.operationId !== op.operationId);
@@ -1039,18 +1079,18 @@ export const Repository = {
     };
   },
 
-  markAllNotificationsRead(store: StoreSnapshot): StoreSnapshot {
+  markAllNotificationsRead(store: StoreSnapshot, account: UserAccountEntity | null): StoreSnapshot {
     const nowIso = currentIsoUtc();
     return {
       ...store,
       notifications: store.notifications.map((n) =>
-        n.readAt ? n : { ...n, readAt: nowIso }
+        n.readAt || !isNotificationVisibleTo(n, account) ? n : { ...n, readAt: nowIso }
       ),
     };
   },
 
   loginAsAdminInspector(store: StoreSnapshot): { next: StoreSnapshot; account: UserAccountEntity } {
-    const adminId = 'acc-admin-inspektor';
+    const adminId = ADMIN_ACCOUNT_ID;
     const existing = store.accounts.find((a) => a.id === adminId);
     const adminAccount: UserAccountEntity = existing
       ? {

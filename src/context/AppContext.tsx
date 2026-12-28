@@ -17,6 +17,7 @@ import {
   SyncOperationEntity,
   UserAccountEntity,
   isAccountEmployee,
+  isNotificationVisibleTo,
 } from '../types/gis';
 import { toGisRegistryItem } from '../core/geoUtils';
 import {
@@ -28,7 +29,7 @@ import {
 } from '../core/adminSession';
 import { L10n } from '../core/localization';
 import { OfflineAreaRecord, OfflineTileEstimator } from '../core/offlineMapManager';
-import { Repository, StoreSnapshot, loadStore, saveStore } from '../data/repository';
+import { Repository, StoreSnapshot, findObjectWithQueuedEdits, loadStore, saveStore } from '../data/repository';
 
 export interface MainUiState {
   initializing: boolean;
@@ -106,7 +107,7 @@ interface AppContextValue {
     passportJson: string;
     accuracyM: number | null;
     attachments: { filename: string; uriString: string }[];
-  }) => { resultId: string; queued: boolean };
+  }) => { resultId: string; queued: boolean } | null;
 
   submitObjectForReview: (objectId: string) => void;
   reviewObject: (objectId: string, approve: boolean) => void;
@@ -134,6 +135,7 @@ interface AppContextValue {
     hazardTitle: string,
     notes: string,
     regionId: string,
+    pinAccuracyM: number | null,
     onDone: (result: EmergencySubmissionResult) => void
   ) => void;
 
@@ -198,16 +200,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const prevNonAdminSessionRef = useRef<NonAdminSessionSnapshot | null>(null);
 
-  const persistStoreSafely = useCallback((snapshot: StoreSnapshot) => {
-    const sanitizedPrefs = sanitizePreferencesForStorage(
-      snapshot.preferences,
-      prevNonAdminSessionRef.current
-    );
-    if (sanitizedPrefs !== snapshot.preferences) {
-      saveStore({ ...snapshot, preferences: sanitizedPrefs });
-    } else {
-      saveStore(snapshot);
+  const persistStoreSafely = useCallback((snapshot: StoreSnapshot): boolean => {
+    const saved = saveStore({
+      ...snapshot,
+      preferences: sanitizePreferencesForStorage(
+        snapshot.preferences,
+        prevNonAdminSessionRef.current
+      ),
+    });
+    if (!saved) {
+      // Deferred: this can run inside a state updater, and must win over the caller's success toast.
+      queueMicrotask(() =>
+        setMessage(L10n.text(snapshot.preferences.locale, 'storageFullMsg'))
+      );
     }
+    return saved;
   }, []);
 
   const updateStore = useCallback(
@@ -593,20 +600,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       accuracyM: number | null;
       attachments: { filename: string; uriString: string }[];
     }) => {
-      let outId = '';
-      let outQueued = false;
-      updateStore((prev) => {
-        const res = Repository.saveInfrastructureObject(prev, {
-          ...params,
-          isOffline: isEffectiveOffline,
-        });
-        outId = res.resultId;
-        outQueued = res.queued;
-        return res.next;
+      const res = Repository.saveInfrastructureObject(store, {
+        ...params,
+        isOffline: isEffectiveOffline,
       });
-      return { resultId: outId, queued: outQueued };
+      // Keep the form open with its data instead of showing an object that would vanish on reload.
+      if (!persistStoreSafely(res.next)) return null;
+      setStore(res.next);
+      return { resultId: res.resultId, queued: res.queued };
     },
-    [isEffectiveOffline, updateStore]
+    [isEffectiveOffline, persistStoreSafely, store]
   );
 
   const submitObjectForReview = useCallback(
@@ -684,10 +687,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       hazardTitle: string,
       notes: string,
       regionId: string,
+      pinAccuracyM: number | null,
       onDone: (result: EmergencySubmissionResult) => void
     ) => {
       const res = Repository.submitEmergencyIncident(store, {
         pinLocation,
+        pinAccuracyM,
         currentUserLocation,
         categoryId,
         hazardTitle,
@@ -789,12 +794,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const markAllNotificationsRead = useCallback(() => {
-    updateStore((prev) => Repository.markAllNotificationsRead(prev));
-  }, [updateStore]);
+    updateStore((prev) => Repository.markAllNotificationsRead(prev, account));
+  }, [account, updateStore]);
+
+  const notifications = useMemo(
+    () => store.notifications.filter((n) => isNotificationVisibleTo(n, account)),
+    [store.notifications, account]
+  );
 
   const getObjectById = useCallback(
-    (id: string) => store.infrastructure.find((o) => o.id === id) ?? null,
-    [store.infrastructure]
+    (id: string) =>
+      findObjectWithQueuedEdits(
+        { infrastructure: store.infrastructure, syncQueue: store.syncQueue },
+        id
+      ),
+    [store.infrastructure, store.syncQueue]
   );
 
   const getInspectionsForObject = useCallback(
@@ -941,7 +955,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     allReports: store.reports,
     approvedRoutes: store.routes,
     syncQueue: store.syncQueue,
-    notifications: store.notifications,
+    notifications,
     savedOfflineAreas: store.offlineAreas,
     creatingOfflineArea,
     adminUnlocked,

@@ -3,43 +3,32 @@ import { GeoPoint } from '../types/gis';
 export interface LocationFix {
   point: GeoPoint;
   accuracyMeters: number;
-  usedFallback: boolean;
 }
 
-const DEFAULT_TASHKENT_FALLBACK: GeoPoint = { lat: 41.2995, lon: 69.2401 };
+const POSITION_TIMEOUT_MS = 10_000;
+// Covers a permission prompt the user never answers; the browser's own timeout excludes that wait.
+const OVERALL_TIMEOUT_MS = 30_000;
 
-export function requestBrowserGpsFix(): Promise<LocationFix> {
+/** Resolves to null when no real position is available; callers must never substitute a made-up point. */
+export function requestBrowserGpsFix(): Promise<LocationFix | null> {
   return new Promise((resolve) => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      resolve({ point: DEFAULT_TASHKENT_FALLBACK, accuracyMeters: 18.0, usedFallback: true });
+      resolve(null);
       return;
     }
-
-    let settled = false;
-    const finish = (fix: LocationFix) => {
-      if (settled) return;
-      settled = true;
+    const overallTimer = window.setTimeout(() => resolve(null), OVERALL_TIMEOUT_MS);
+    const finish = (fix: LocationFix | null) => {
+      window.clearTimeout(overallTimer);
       resolve(fix);
     };
-
-    const fallbackTimer = window.setTimeout(() => {
-      finish({ point: DEFAULT_TASHKENT_FALLBACK, accuracyMeters: 18.0, usedFallback: true });
-    }, 3500);
-
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        window.clearTimeout(fallbackTimer);
+      (pos) =>
         finish({
           point: { lat: pos.coords.latitude, lon: pos.coords.longitude },
-          accuracyMeters: pos.coords.accuracy || 12.0,
-          usedFallback: false,
-        });
-      },
-      () => {
-        window.clearTimeout(fallbackTimer);
-        finish({ point: DEFAULT_TASHKENT_FALLBACK, accuracyMeters: 18.0, usedFallback: true });
-      },
-      { enableHighAccuracy: true, timeout: 3000, maximumAge: 30000 }
+          accuracyMeters: pos.coords.accuracy,
+        }),
+      () => finish(null),
+      { enableHighAccuracy: true, timeout: POSITION_TIMEOUT_MS, maximumAge: 30_000 }
     );
   });
 }

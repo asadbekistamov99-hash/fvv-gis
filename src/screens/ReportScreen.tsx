@@ -43,6 +43,11 @@ export const ReportScreen: React.FC<{ onSubmitted: () => void }> = ({ onSubmitte
     setIncludeLocation(checked);
     if (checked && !gpsLocation) {
       const fix = await requestBrowserGpsFix();
+      if (!fix) {
+        setIncludeLocation(false);
+        showMessage(L10n.text(locale, 'gpsUnavailableMsg'));
+        return;
+      }
       setGpsLocation(fix.point);
     }
   };

@@ -26,7 +26,7 @@ import {
   EmergencyVehicleProfile,
 } from '../core/emergencyPathfinder';
 import { GeoUtils, localizedCategoryName, localizedRegionName } from '../core/geoUtils';
-import { requestBrowserGpsFix } from '../core/locationHelper';
+import { LocationFix, requestBrowserGpsFix } from '../core/locationHelper';
 import { L10n } from '../core/localization';
 import {
   OfflineAreaRecord,
@@ -125,6 +125,8 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
   // Emergency pin reporting mode
   const [emergencyMode, setEmergencyMode] = useState(false);
   const [emergencyPin, setEmergencyPin] = useState<GeoPoint | null>(null);
+  // Set only when the pin was dropped at a GPS fix; a hand-placed pin has no measured accuracy.
+  const [emergencyPinFix, setEmergencyPinFix] = useState<LocationFix | null>(null);
   const [submittingEmergency, setSubmittingEmergency] = useState(false);
 
   // A* Pathfinding
@@ -287,6 +289,10 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
 
   const handleCaptureGps = async (centerMap: boolean) => {
     const fix = await requestBrowserGpsFix();
+    if (!fix) {
+      showMessage(L10n.text(locale, 'gpsUnavailableMsg'));
+      return null;
+    }
     setUserLocation(fix.point);
     setGpsAccuracyM(fix.accuracyMeters);
     if (!routeOrigin) setRouteOrigin(fix.point);
@@ -297,7 +303,7 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
         zoom: Math.max(vp.zoom, googleZoomToCanvasZoom(15)),
       }));
     }
-    return fix.point;
+    return fix;
   };
 
   const handleToggleTracking = async () => {
@@ -306,7 +312,7 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
       showMessage(L10n.text(locale, 'gpsTrackingStopped'));
       return;
     }
-    await handleCaptureGps(true);
+    if (!(await handleCaptureGps(true))) return;
     setTrackingLocation(true);
     showMessage(L10n.text(locale, 'gpsTrackingActive'));
   };
@@ -315,8 +321,8 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
     setSelectedMarker(null);
     setRouteDestination(marker);
     if (!userLocation) {
-      const pt = await handleCaptureGps(false);
-      setRouteOrigin(pt);
+      const fix = await handleCaptureGps(false);
+      if (fix) setRouteOrigin(fix.point);
     } else {
       setRouteOrigin(userLocation);
     }
@@ -455,8 +461,10 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
             <button
               type="button"
               onClick={async () => {
-                const pt = await handleCaptureGps(true);
-                setEmergencyPin(pt);
+                const fix = await handleCaptureGps(true);
+                if (!fix) return;
+                setEmergencyPin(fix.point);
+                setEmergencyPinFix(fix);
               }}
               data-testid="emergency_pin_gps_button"
               className="px-3 py-1.5 rounded-xl bg-[var(--error)] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
@@ -550,8 +558,8 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
           type="button"
           onClick={async () => {
             if (!routeOrigin) {
-              const pt = await handleCaptureGps(false);
-              setRouteOrigin(pt);
+              const fix = await handleCaptureGps(false);
+              if (fix) setRouteOrigin(fix.point);
             }
             if (!routeDestination && filteredMarkers.length > 0) {
               setRouteDestination(filteredMarkers[0]);
@@ -627,7 +635,14 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
             data-testid="map_traffic_legend"
             className="hidden xl:inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-xl bg-[var(--surface)]/95 border border-[var(--outline)]/45 shadow-lg text-[11px] font-bold text-[var(--ink)] absolute bottom-3.5 left-1/2 -translate-x-1/2 z-10"
           >
-            <span>{L10n.text(locale, 'liveTrafficLabel')}</span>
+            <span>
+              {L10n.text(
+                locale,
+                !state.isEffectiveOffline && getGoogleMapsApiKey()
+                  ? 'liveTrafficLabel'
+                  : 'demoTrafficLabel'
+              )}
+            </span>
             <span className="h-3 w-px bg-[var(--outline)]/45" />
             <span className="text-[10px] text-[var(--ink-muted)] font-semibold">
               {L10n.text(locale, 'trafficFast')}
@@ -805,6 +820,7 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
               title,
               notes,
               regId,
+              emergencyPinFix?.point === emergencyPin ? emergencyPinFix.accuracyMeters : null,
               (res) => {
                 setSubmittingEmergency(false);
                 setEmergencyPin(null);
@@ -833,7 +849,9 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
           onSelectProfile={(p) => setSelectedProfile(p)}
           onToggleAvoidHazards={(v) => setAvoidFaultyHazards(v)}
           onRequestGpsFix={() => {
-            void handleCaptureGps(false).then((pt) => setRouteOrigin(pt));
+            void handleCaptureGps(false).then((fix) => {
+              if (fix) setRouteOrigin(fix.point);
+            });
           }}
           onClearRoute={() => {
             setShowRouteOnMap(false);

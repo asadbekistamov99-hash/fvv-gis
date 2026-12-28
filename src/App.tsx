@@ -115,6 +115,22 @@ export const App: React.FC = () => {
     setHistory((prev) => (prev.length > 1 ? prev.slice(0, -1) : [{ name: 'home' }]));
   };
 
+  // Android hardware Back: MainActivity calls this and leaves the app only when it returns false
+  useEffect(() => {
+    window.fvvHandleBack = () => {
+      if (adminModalOpen) {
+        setAdminModalOpen(false);
+        return true;
+      }
+      if (adminUnlocked || (history.length === 1 && history[0].name === 'home')) return false;
+      goBack();
+      return true;
+    };
+    return () => {
+      delete window.fvvHandleBack;
+    };
+  }, [adminModalOpen, adminUnlocked, history]);
+
   const navItems: NavTabItem[] = useMemo(() => {
     if (state.isEmployee) {
       return [
@@ -150,8 +166,8 @@ export const App: React.FC = () => {
   );
 
   const unreadNotifsCount = useMemo(
-    () => (state.account ? notifications.filter((n) => !n.readAt).length : 0),
-    [state.account, notifications]
+    () => notifications.filter((n) => !n.readAt).length,
+    [notifications]
   );
 
   const leaseBlocked =
@@ -194,6 +210,7 @@ export const App: React.FC = () => {
       case 'objectForm':
         return (
           <ObjectFormScreen
+            key={currentRoute.objectId ?? 'new-object'}
             objectId={currentRoute.objectId}
             onNavigate={navigateTo}
             onDone={(savedId) => navigateTo({ name: 'passport', objectId: savedId })}

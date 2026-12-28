@@ -1,6 +1,6 @@
 import { AppPreferences, AppRoute } from '../types/gis';
 
-export const ADMIN_ACCOUNT_ID = 'admin-inspektor';
+export const ADMIN_ACCOUNT_ID = 'acc-admin-inspektor';
 
 export interface NonAdminSessionSnapshot {
   activeAccountId: string | null;

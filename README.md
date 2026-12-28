@@ -29,4 +29,5 @@ npm install
 npm run dev       # Vite dev server (0.0.0.0:3000)
 npm run build     # TypeScript + Vite production build
 npm run lint      # ESLint tekshiruvi
+npm test          # Birlik testlari
 ```

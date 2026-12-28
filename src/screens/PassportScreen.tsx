@@ -53,6 +53,7 @@ export const PassportScreen: React.FC<{
     reviewObject,
     requestRoute,
     simulateConflict,
+    syncQueue,
     showMessage,
   } = useApp();
   const locale = state.locale;
@@ -87,13 +88,22 @@ export const PassportScreen: React.FC<{
   const coord = parsedGeom ? representativePoint(parsedGeom) : null;
   const isReviewer = canAccountReviewOrPublish(state.account);
   const hasMeasurementDate = Boolean(parsedPassport.measurement_date);
+  // Workflow actions need the registry copy, so they wait until the queued edit is synchronized.
+  const isQueued = syncQueue.some(
+    (op) => op.objectId === obj.id && op.entityType === 'infrastructure' && op.status === 'pending'
+  );
   const canSubmit =
-    obj.lifecycle === 'draft' ||
-    obj.lifecycle === 'requires_correction' ||
-    obj.lifecycle === 'rejected';
+    !isQueued &&
+    (obj.lifecycle === 'draft' ||
+      obj.lifecycle === 'requires_correction' ||
+      obj.lifecycle === 'rejected');
 
   const handleRequestRouteClick = async () => {
     const fix = await requestBrowserGpsFix();
+    if (!fix) {
+      showMessage(L10n.text(locale, 'gpsUnavailableMsg'));
+      return;
+    }
     requestRoute(obj.id, fix.point, (res) => {
       if (res.ok) {
         showMessage(
@@ -146,6 +156,7 @@ export const PassportScreen: React.FC<{
           <div className="flex flex-wrap gap-2 pt-1">
             <StatusPill value={obj.operationalStatus} locale={locale} />
             <StatusPill value={obj.lifecycle} locale={locale} />
+            {isQueued && <StatusPill value="queued_offline" locale={locale} />}
             {obj.isSynthetic && <SyntheticBadge locale={locale} />}
           </div>
         </div>
@@ -280,7 +291,7 @@ export const PassportScreen: React.FC<{
           </button>
         )}
 
-        {isReviewer && obj.lifecycle === 'submitted' && (
+        {!isQueued && isReviewer && obj.lifecycle === 'submitted' && (
           <>
             <button
               type="button"
@@ -303,7 +314,7 @@ export const PassportScreen: React.FC<{
           </>
         )}
 
-        {obj.lifecycle === 'published' && (
+        {!isQueued && obj.lifecycle === 'published' && (
           <button
             type="button"
             onClick={handleRequestRouteClick}
@@ -319,6 +330,7 @@ export const PassportScreen: React.FC<{
       <div className="pt-1 flex justify-end">
         <button
           type="button"
+          hidden={isQueued}
           onClick={() => {
             simulateConflict(obj.id);
             onNavigate({ name: 'sync' });

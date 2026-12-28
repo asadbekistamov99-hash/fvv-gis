@@ -77,7 +77,13 @@ body {
 }
 
 /* MapLibre GL overrides to match clean GIS canvas */
-.maplibregl-ctrl-attrib,
 .maplibregl-ctrl-logo {
   display: none !important;
+}
+
+/* Map data attribution is a licence requirement: slim enough to fit below the floating buttons. */
+.maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib {
+  padding: 0 4px;
+  font-size: 9px;
+  line-height: 13px;
 }

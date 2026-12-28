@@ -120,7 +120,8 @@ export const RoutesScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> =
       return;
     }
     const fix = await requestBrowserGpsFix();
-    setUserGps(fix.point);
+    if (!fix) showMessage(L10n.text(locale, 'gpsUnavailableMsg'));
+    setUserGps(fix?.point ?? null);
     setStepIndex(0);
     setNavActive(true);
   };

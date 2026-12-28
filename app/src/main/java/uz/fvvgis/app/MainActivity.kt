@@ -100,11 +100,11 @@ class MainActivity : ComponentActivity() {
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    if (webView.canGoBack()) {
-                        webView.goBack()
-                    } else {
-                        isEnabled = false
-                        onBackPressedDispatcher.onBackPressed()
+                    // The web app keeps its own screen history, so webView.canGoBack() is always false.
+                    webView.evaluateJavascript(
+                        "Boolean(window.fvvHandleBack && window.fvvHandleBack())"
+                    ) { handled ->
+                        if (handled != "true") finish()
                     }
                 }
             }
