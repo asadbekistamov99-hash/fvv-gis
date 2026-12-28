@@ -17,17 +17,28 @@ O‘zbekiston uchun mustaqil ishlab chiqilgan **React + TypeScript + Vite + Tail
 
 Kirish va rollar backend orqali ishlaydi (pastdagi [Backend](#backend-servicesapi) bo‘limiga qarang). Server bo‘lmasa ommaviy xarita ochiladi, lekin tizimga kirib bo‘lmaydi.
 
-- Telefon raqami → SMS kod. Development serverda kod ekranda ko‘rsatiladi.
-- Administratorlar qo‘shimcha ravishda autentifikator ilovasidagi kodni kiritadi (birinchi kirishda sozlanadi). Admin paneli: `Ctrl+Shift+S`; uning sessiyasi sahifa yangilansa tugaydi.
+- **Fuqarolar** Google hisobi orqali kiradi; hisob birinchi kirishda o‘zi ochiladi. SMS ishlatilmaydi.
+- **Xodimlar** login va parol bilan kiradi. Yangi xodim ariza yuborib login-parolini o‘zi tanlaydi, ichki ma’lumotlar administrator tasdiqlagandan keyin ochiladi. Parolni xodim Profil bo‘limida almashtiradi; unutsa, administrator panelidagi “Yangi parol” vaqtinchalik parol beradi.
+- **Administratorlar** login va paroldan tashqari autentifikator ilovasidagi kodni kiritadi (birinchi kirishda sozlanadi). Admin paneli: `Ctrl+Shift+S`; uning sessiyasi sahifa yangilansa tugaydi.
+- Bitta loginga 15 daqiqada 10 ta noto‘g‘ri paroldan keyin kirish vaqtincha yopiladi.
 - Xodimning operativ ruxsatini (odatda 8 soat) server beradi.
 
-| Demo rol (faqat development server) | Telefon |
+| Demo rol (faqat development server) | Login |
 | --- | --- |
-| Fuqaro | `+998900000001` |
-| Tekshirilgan xodim | `+998900000011`, `…012`, `…013` |
-| Ma’lumot tekshiruvchisi | `+998900000021` |
-| Hudud rahbari | `+998900000031` |
-| Tizim administratori | `+998900000099` |
+| Fuqaro (Google o‘rniga, sinov uchun) | `fuqaro` |
+| Tekshirilgan xodim | `xodim-a`, `xodim-b`, `xodim-c` |
+| Ma’lumot tekshiruvchisi | `tekshiruvchi` |
+| Hudud rahbari | `rahbar` |
+| Tizim administratori | `administrator` |
+
+Hammasining paroli: `Demo2026x`. Bu hisoblar staging va production serverda ishlamaydi.
+
+### Google orqali kirishni sozlash
+
+1. [Google Cloud Console](https://console.cloud.google.com/apis/credentials) → **Create credentials → OAuth client ID → Web application**.
+2. **Authorized JavaScript origins**ga sayt manzilini yozing: `https://gis.example.uz` (mahalliy sinov uchun `http://localhost` va `http://localhost:3000`).
+3. OAuth consent screen (Branding/Audience) bo‘limini to‘ldirib, ilovani **In production** holatiga o‘tkazing; aks holda faqat test foydalanuvchilari kira oladi.
+4. Olingan ID (`…apps.googleusercontent.com`) ni `.env`dagi `GOOGLE_CLIENT_ID`ga yozing. Client secret kerak emas.
 
 ## Yig‘ish va ishga tushirish
 
@@ -41,7 +52,7 @@ npm test          # Birlik testlari
 
 ## Backend (`services/api`)
 
-FastAPI + PostgreSQL/PostGIS API: telefon/OTP va MFA bilan kirish, serverda tekshiriladigan rollar, tasdiqlash jarayoni, audit, sinxronlash va fayl karantini.
+FastAPI + PostgreSQL/PostGIS API: Google yoki login-parol va MFA bilan kirish, serverda tekshiriladigan rollar, tasdiqlash jarayoni, audit, sinxronlash va fayl karantini.
 
 > **Serverda:** kirish, rollar, profil, xodim arizalari, obyektlar reyestri (tahrirlash, ko‘rib chiqish, nashr etish) va uning sinxronlanishi, ommaviy xarita obyektlari, murojaatlar (favqulodda nuqtalar va rasmlar bilan), ularga javob va bildirishnomalar, tekshiruvlar, obyekt fayllari, marshrutlar.
 >
@@ -57,7 +68,7 @@ Docker o‘rnatilgan server va unga yo‘naltirilgan domen kerak:
 
 ```sh
 python3 scripts/init-env.py --production gis.example.uz   # .env yaratadi
-# .env ichida: ESKIZ_*, OPERATOR_*, RETENTION_*, *_RETENTION_DAYS, LIVE_INTAKE_ENABLED=true
+# .env ichida: GOOGLE_CLIENT_ID, OPERATOR_*, RETENTION_*, *_RETENTION_DAYS, LIVE_INTAKE_ENABLED=true
 python3 scripts/fetch-routing.py                          # marshrutlar uchun yo‘l ma’lumoti
 scripts/deploy                                            # hammasini ishga tushiradi; yangilash ham shu
 ```
@@ -76,6 +87,7 @@ scripts/dev-api                     # migratsiya, demo ma’lumot, DB rollari va
 
 - Veb-ilova: boshqa terminalda `npm run dev`; `/api` so‘rovlari `:8000` ga uzatiladi (`API_PROXY_TARGET` bilan o‘zgaradi)
 - Alohida domen yoki Android uchun build oldidan `VITE_API_URL`ni bering va shu manzilni serverda `CORS_ORIGINS`ga qo‘shing (Android: `https://appassets.androidplatform.net`)
+- Android ilova: `VITE_API_URL=https://gis.example.uz npm run build && rsync -a --delete dist/ app/src/main/assets/`, keyin Gradle 9.3+ va Android SDK 36 bilan `gradle :app:assembleRelease`. Google kirishi telefonning o‘z oynasida ochiladi: o‘sha Google loyihasida paket nomi va imzo SHA-1 bilan **Android** turidagi client ID ham yarating
 - API hujjatlari: `http://localhost:8000/docs`
 - Konteynerda API va veb-ilova: `scripts/dev-api` bir marta ishlagandan so‘ng uni to‘xtating (Ctrl+C), keyin `scripts/compose --profile gateway up -d --build` → `http://localhost:8080`
 - Testlar (PostGIS kerak): `cd services/api && uv run --env-file ../../.env pytest -q`; skriptlar: `python scripts/test_operations.py`

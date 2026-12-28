@@ -16,17 +16,9 @@ class Settings(BaseSettings):
     secret_key: str = secrets.token_urlsafe(48)
     access_token_minutes: int = 5
     refresh_token_days: int = 30
-    otp_ttl_seconds: int = 300
-    otp_max_attempts: int = 5
-    otp_resend_seconds: int = 60
-    dev_otp_enabled: bool = False
+    google_client_id: str = ""
     allow_synthetic_registration: bool = True
     registration_organization_ids: str = ""
-    sms_provider: str = "development"
-    eskiz_email: str = ""
-    eskiz_password: str = ""
-    eskiz_sender: str = "4546"
-    eskiz_base_url: str = "https://notify.eskiz.uz/api"
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     operator_name: str = ""
     operator_contact: str = ""
@@ -76,16 +68,16 @@ class Settings(BaseSettings):
                 raise ValueError("Production requires a separate restricted PUBLIC_DATABASE_URL")
             if "secret_key" not in self.model_fields_set or len(self.secret_key) < 40:
                 raise ValueError("Production SECRET_KEY must contain at least 40 characters")
-            if self.dev_otp_enabled or self.sms_provider == "development":
-                raise ValueError("Development OTP is forbidden outside development/test")
             if self.storage_backend == "local":
                 raise ValueError("Production requires private S3-compatible object storage")
             if not self.s3_access_key or not self.s3_secret_key:
                 raise ValueError("Production requires private object-storage credentials")
         if self.live_intake_enabled and not self.live_policy_ready:
             raise ValueError("Live intake requires approved operator, retention and responsible-team settings")
-        if self.live_intake_enabled and (self.sms_provider != "eskiz" or not self.eskiz_email or not self.eskiz_password):
-            raise ValueError("Live intake requires configured Eskiz credentials")
+        if self.google_client_id and not self.google_client_id.endswith(".apps.googleusercontent.com"):
+            raise ValueError("GOOGLE_CLIENT_ID must be an OAuth client ID ending in .apps.googleusercontent.com")
+        if self.live_intake_enabled and not self.google_client_id:
+            raise ValueError("Live intake requires GOOGLE_CLIENT_ID, which citizens sign in with")
         return self
 
 

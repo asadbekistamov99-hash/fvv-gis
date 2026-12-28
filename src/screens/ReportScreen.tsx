@@ -31,6 +31,7 @@ export const ReportScreen: React.FC<{ onSubmitted: () => void }> = ({ onSubmitte
   const [category, setCategory] = useState(REPORT_CATEGORIES[0].id);
   const [regionId, setRegionId] = useState(regions[0]?.id ?? 'UZ-TK');
   const [description, setDescription] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
   const [includeLocation, setIncludeLocation] = useState(false);
   const [gpsLocation, setGpsLocation] = useState<GeoPoint | null>(null);
   const [photos, setPhotos] = useState<{ name: string; dataUrl: string }[]>([]);
@@ -86,6 +87,7 @@ export const ReportScreen: React.FC<{ onSubmitted: () => void }> = ({ onSubmitte
       category,
       description: trimmed,
       regionId,
+      contactPhone: contactPhone.trim(),
       location: includeLocation ? gpsLocation : null,
       photos,
     });
@@ -154,6 +156,26 @@ export const ReportScreen: React.FC<{ onSubmitted: () => void }> = ({ onSubmitte
               onChange={(e) => setDescription(e.target.value)}
               data-testid="report_description_input"
               className="w-full rounded-xl border border-[var(--outline)] bg-[var(--bg)] p-3 text-sm text-[var(--ink)]"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="report-contact"
+              className="block text-xs font-semibold text-[var(--ink-muted)] mb-1"
+            >
+              {L10n.text(locale, 'contactPhoneOptional')}
+            </label>
+            <input
+              id="report-contact"
+              type="tel"
+              autoComplete="tel"
+              maxLength={80}
+              value={contactPhone}
+              onChange={(e) => setContactPhone(e.target.value)}
+              placeholder="+998901234567"
+              data-testid="report_contact_input"
+              className="w-full h-11 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3.5 text-sm text-[var(--ink)]"
             />
           </div>
 

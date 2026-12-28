@@ -5,12 +5,13 @@ from pathlib import Path
 
 from shapely import force_2d, make_valid
 from shapely.geometry import MultiPolygon, mapping, shape
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 
+from app.core.security import hash_password, temporary_password
 from app.db.base import utcnow
 from app.db.session import SessionLocal
-from app.models import AuditLog, Organization, Region, RoleAssignment, User, UserProfile
-from app.schemas.auth import PhoneRequest
+from app.models import AuditLog, AuthSession, MFAChallenge, Organization, Region, RoleAssignment, User, UserProfile
+from app.schemas.auth import valid_login
 from app.seed import seed_catalog, seed_demo
 
 
@@ -53,9 +54,12 @@ def main():
     sub.add_parser("seed-demo", help="Development-only synthetic fixtures")
     sub.add_parser("seed-catalog", help="Administrative regions, categories, initial roles")
     admin = sub.add_parser("create-admin", help="Bootstrap administrator; MFA required at first login")
-    admin.add_argument("--phone", required=True)
+    admin.add_argument("--login", required=True)
     admin.add_argument("--name", required=True)
     admin.add_argument("--synthetic", action="store_true")
+    reset = sub.add_parser("reset-password", help="A new temporary password, printed once")
+    reset.add_argument("--login", required=True)
+    reset.add_argument("--reset-mfa", action="store_true", help="Also forget a lost authenticator app")
     regions = sub.add_parser("import-regions", help="Approved region boundaries as WGS84 GeoJSON with UZ-… codes")
     regions.add_argument("--file", type=Path, required=True, help="- reads standard input")
     regions.add_argument("--source", required=True, help="Who issued or approved the boundaries")
@@ -85,20 +89,40 @@ def main():
                 db.add(AuditLog(action="organization.created", target_type="organization", target_id=row.id))
                 db.commit()
             result = {"id": row.id, "status": status}
+        elif args.command == "reset-password":
+            user = db.scalar(select(User).where(User.login == args.login.strip().lower(), User.deleted_at.is_(None)))
+            if user is None:
+                parser.error("No account has this login")
+            password = temporary_password()
+            user.password_hash = hash_password(password)
+            if args.reset_mfa:
+                user.mfa_secret, user.mfa_enabled = None, False
+            user.policy_epoch += 1
+            db.execute(delete(MFAChallenge).where(MFAChallenge.user_id == user.id))
+            db.execute(update(AuthSession).where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None))
+                       .values(revoked_at=utcnow()))
+            db.add(AuditLog(action="operator.password_reset", target_type="user", target_id=user.id,
+                            details={"mfa_reset": args.reset_mfa}))
+            db.commit()
+            result = {"login": user.login, "temporary_password": password}
         else:
-            phone = PhoneRequest(phone=args.phone).phone
-            if db.scalar(select(User.id).where(User.phone == phone)):
-                parser.error("Phone already exists; modify its privileges through the audited administration workflow")
+            try:
+                login = valid_login(args.login)
+            except ValueError as problem:
+                parser.error(str(problem))
+            if db.scalar(select(User.id).where(User.login == login)):
+                parser.error("Login already exists; use reset-password or the audited administration workflow")
+            password = temporary_password()
             seed_catalog(db)
-            user = User(phone=phone, full_name=args.name, role="super_administrator", employee_status="verified",
-                        is_synthetic=args.synthetic, phone_verified_at=utcnow())
+            user = User(login=login, password_hash=hash_password(password), full_name=args.name, role="super_administrator", employee_status="verified",
+                        is_synthetic=args.synthetic)
             db.add(user)
             db.flush()
             db.add(UserProfile(user_id=user.id))
             db.add(RoleAssignment(user_id=user.id, role_id="super_administrator", max_sensitivity="confidential"))
             db.add(AuditLog(actor_id=user.id, action="admin.bootstrapped", target_type="user", target_id=user.id))
             db.commit()
-            result = {"id": user.id, "status": "created", "mfa_required": True}
+            result = {"id": user.id, "login": login, "temporary_password": password, "mfa_required": True}
         print(json.dumps(result, ensure_ascii=False))
 
 

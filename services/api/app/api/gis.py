@@ -88,6 +88,7 @@ def public_config():
     return {"name": "FVV GIS Uzbekistan", "independent_project": True, "official_dispatch_connected": False,
             "default_language": "uz", "map_style_url": settings.map_style_url,
             "synthetic_accounts_enabled": settings.is_development and settings.allow_synthetic_registration,
+            "google_client_id": settings.google_client_id or None,
             "live_intake_enabled": settings.live_intake_enabled and settings.live_policy_ready,
             "operator_name": settings.operator_name or "Mustaqil baholash loyihasi", "operator_contact": settings.operator_contact,
             "offline_lease_hours": settings.offline_lease_hours, "notice": "Favqulodda vaziyatda 112 raqamiga qo‘ng‘iroq qiling. Ilova rasmiy dispetcherlik tizimiga ulanmagan."}

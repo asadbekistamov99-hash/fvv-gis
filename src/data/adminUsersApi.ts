@@ -103,3 +103,15 @@ export function changeEmployeeRole(
     body: { role, ...scope },
   });
 }
+
+/** The server makes up a temporary password and returns it only this once. */
+export async function resetEmployeePassword(
+  session: AuthSession,
+  userId: string
+): Promise<{ login: string; password: string }> {
+  const { login, temporary_password } = await session.request<{
+    login: string;
+    temporary_password: string;
+  }>(`/admin/users/${userId}/password`, { method: 'POST' });
+  return { login, password: temporary_password };
+}

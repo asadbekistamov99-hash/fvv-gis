@@ -4,9 +4,9 @@ Bu mustaqil taklif platformasi. Rasmiy FVV tasdig‘i, davlat infratuzilmasiga k
 
 ## Muhitlar va sirlar
 
-`development` faqat sintetik yozuvlar va ochiq belgilangan test OTP bilan ishlaydi. `staging` va `production` test OTPni rad etadi, alohida ommaviy GIS bazasi identifikatori va shaxsiy S3 saqlashini talab qiladi. SMS hisoblari, Firebase service-account fayli, TLS/host nomi va Android imzolash kalitlari repozitoriyga kiritilmaydi.
+`development` faqat sintetik yozuvlar va paroli ochiq demo hisoblar bilan ishlaydi. `staging` va `production` demo hisoblarni rad etadi, alohida ommaviy GIS bazasi identifikatori va shaxsiy S3 saqlashini talab qiladi. Firebase service-account fayli, TLS/host nomi va Android imzolash kalitlari repozitoriyga kiritilmaydi.
 
-Haqiqiy telefonlar, xodim ma’lumotlari yoki murojaatlarni qabul qilishdan oldin operatorning yuridik nomi, aloqa ma’lumotlari, mas’ul jamoasi va tasdiqlangan saqlash siyosati sozlanadi. `REPORT_RETENTION_DAYS`, `AUDIT_RETENTION_DAYS` va `BACKUP_RETENTION_DAYS` uchun avtomatik muddat yo‘q. `LIVE_INTAKE_ENABLED=false` boshlang‘ich holatdir. Mahalliy qonunlar va Firebase/Eskiz orqali ma’lumot uzatish huquqiy ko‘rib chiqiladi.
+Haqiqiy telefonlar, xodim ma’lumotlari yoki murojaatlarni qabul qilishdan oldin operatorning yuridik nomi, aloqa ma’lumotlari, mas’ul jamoasi va tasdiqlangan saqlash siyosati sozlanadi. `REPORT_RETENTION_DAYS`, `AUDIT_RETENTION_DAYS` va `BACKUP_RETENTION_DAYS` uchun avtomatik muddat yo‘q. `LIVE_INTAKE_ENABLED=false` boshlang‘ich holatdir. Mahalliy qonunlar va Google/Firebase orqali ma’lumot uzatish huquqiy ko‘rib chiqiladi.
 
 ## Birinchi ishga tushirish
 
@@ -14,19 +14,21 @@ Haqiqiy telefonlar, xodim ma’lumotlari yoki murojaatlarni qabul qilishdan oldi
 python3 scripts/init-env.py --production gis.example.uz
 ```
 
-`.env` ichida to‘ldiring: `ESKIZ_EMAIL`, `ESKIZ_PASSWORD`, `ESKIZ_SENDER`; `OPERATOR_NAME`, `OPERATOR_CONTACT`, `RESPONSIBLE_TEAM`; `RETENTION_POLICY_REFERENCE`, `RETENTION_POLICY_APPROVED=true`, `REPORT_RETENTION_DAYS`, `AUDIT_RETENTION_DAYS`, `BACKUP_RETENTION_DAYS`; oxirida `LIVE_INTAKE_ENABLED=true`. Bularsiz tizim ochiladi, lekin haqiqiy foydalanuvchi kira olmaydi. Push bildirishnoma ixtiyoriy: `FIREBASE_CREDENTIALS_FILE=/himoyalangan/firebase.json`.
+`.env` ichida to‘ldiring: `GOOGLE_CLIENT_ID` ([qanday olinadi](../README.md#google-orqali-kirishni-sozlash)); `OPERATOR_NAME`, `OPERATOR_CONTACT`, `RESPONSIBLE_TEAM`; `RETENTION_POLICY_REFERENCE`, `RETENTION_POLICY_APPROVED=true`, `REPORT_RETENTION_DAYS`, `AUDIT_RETENTION_DAYS`, `BACKUP_RETENTION_DAYS`; oxirida `LIVE_INTAKE_ENABLED=true`. Bularsiz tizim ochiladi, lekin haqiqiy foydalanuvchi kira olmaydi. Push bildirishnoma ixtiyoriy: `FIREBASE_CREDENTIALS_FILE=/himoyalangan/firebase.json`.
 
 ```sh
 python3 scripts/fetch-routing.py   # yo‘l ma’lumoti; oyiga bir marta yangilash yetarli
 scripts/deploy                     # yig‘ish, migratsiya, DB rollari, fayl ombori, barcha xizmatlar
 scripts/compose run --rm --no-deps api python -m app.cli create-organization --name "Tashkilot nomi"
-scripts/compose run --rm --no-deps api python -m app.cli create-admin --phone +998XXXXXXXXX --name "Ism Familiya"
+scripts/compose run --rm --no-deps api python -m app.cli create-admin --login admin --name "Ism Familiya"
 scripts/compose run -T --rm --no-deps api python -m app.cli import-regions --file - --source "Manba, sana" < viloyatlar.geojson
 ```
 
 - Birinchi buyruq qaytargan tashkilot IDsini `.env`dagi `REGISTRATION_ORGANIZATION_IDS`ga yozing va `scripts/deploy`ni qayta bering.
 - `viloyatlar.geojson` — vakolatli organ tasdiqlagan WGS84 chegaralar; har bir hududda `UZ-TK`, `UZ-SA` kabi ISO kodi (`id`, `ISO3166-2`, `iso_3166_2` yoki `shapeISO`) bo‘lsin. Chegarasi yuklanmagan viloyatga haqiqiy obyekt qabul qilinmaydi.
-- Administrator saytda `Ctrl+Shift+S` orqali kiradi va birinchi kirishda autentifikator ilovasini ulaydi.
+- `create-admin` vaqtinchalik parolni bir marta ko‘rsatadi. Administrator saytda `Ctrl+Shift+S` orqali kiradi va birinchi kirishda autentifikator ilovasini ulaydi. So‘ng oddiy kirish oynasidan ham kirib, Profil bo‘limida parolni almashtirsin.
+- Administrator parolini unutsa yoki telefonini yo‘qotsa: `scripts/compose run --rm --no-deps api python -m app.cli reset-password --login admin --reset-mfa` (`--reset-mfa` faqat autentifikator yo‘qolganda).
+- SMS bilan ishlagan eski versiyadan yangilanganda xodimlarning logini ularning eski telefon raqami (`+998…`) bo‘ladi; parolni administrator beradi. Birinchi administratorga yuqoridagi buyruq bilan yangi parol oling.
 - Yangilash: yangi kodni oling va `scripts/deploy`ni qayta bering. Ma’lumot va sozlamalar saqlanadi.
 
 ## Bazadagi identifikatorlar
@@ -48,9 +50,9 @@ uv run --env-file ../../.env.application uvicorn app.main:app --host 127.0.0.1 -
 
 ## Fon vazifalari
 
-`worker` navbatdagi fayllarni ClamAV bilan tekshiradi. `maintenance` har 5 daqiqada qolib ketgan fayllarni, muddati o‘tgan kirish kodlarini va o‘chirish navbatini, kuniga bir marta esa tasdiqlangan muddat bo‘yicha murojaatlarni qayta ishlaydi. ClamAV sozlanmaguncha yuklangan fayllar karantindan chiqmaydi. Firebase sozlanmasa, bildirishnomalar ilova ichida saqlanadi; push yetkazilgan deb ko‘rsatilmaydi.
+`worker` navbatdagi fayllarni ClamAV bilan tekshiradi. `maintenance` har 5 daqiqada qolib ketgan fayllarni, tugallanmagan kirishlarni va o‘chirish navbatini, kuniga bir marta esa tasdiqlangan muddat bo‘yicha murojaatlarni qayta ishlaydi. ClamAV sozlanmaguncha yuklangan fayllar karantindan chiqmaydi. Firebase sozlanmasa, bildirishnomalar ilova ichida saqlanadi; push yetkazilgan deb ko‘rsatilmaydi.
 
-`REGISTRATION_ORGANIZATION_IDS` faqat operator tasdiqlagan tashkilot IDlarini vergul bilan belgilaydi. Staging/productionda bo‘sh qiymat telefon tasdiqlashdan oldin tashkilot nomlarini ochmaydi; development/test faqat sintetik katalogdan foydalanadi.
+`REGISTRATION_ORGANIZATION_IDS` faqat operator tasdiqlagan tashkilot IDlarini vergul bilan belgilaydi. Staging/productionda bo‘sh qiymat arizachiga tashkilot nomlarini ochmaydi; development/test faqat sintetik katalogdan foydalanadi.
 
 Audit tozalash alohida identifikator talab qiladi va operator schedulerida kuniga bir marta bajariladi; muvaffaqiyatsiz chiqish kodi monitoringga yuborilsin:
 

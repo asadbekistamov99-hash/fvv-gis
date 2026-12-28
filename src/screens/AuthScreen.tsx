@@ -1,163 +1,106 @@
 import React, { useEffect, useState } from 'react';
-import {
-  LogIn,
-  Map as MapIcon,
-  ShieldCheck,
-  UserPlus,
-} from 'lucide-react';
-import { localizedRegionName } from '../core/geoUtils';
+import { Map as MapIcon, ShieldCheck, UserRound } from 'lucide-react';
 import { callApi } from '../core/apiClient';
 import { userSession } from '../core/authSession';
 import { L10n, apiErrorText } from '../core/localization';
 import { useApp } from '../context/AppContext';
-import { AppRoute, OtpChallenge, UserAccountEntity, isAccountEmployee } from '../types/gis';
+import { AppRoute, UserAccountEntity, isAccountEmployee } from '../types/gis';
 import { BrandLogo } from '../components/BrandLogo';
 import { SectionCard } from '../components/CommonComponents';
-import { SignInCodeSteps } from '../components/SignInCodeSteps';
+import { EmployeeApplicationForm } from '../components/EmployeeApplicationForm';
+import { GoogleSignIn } from '../components/GoogleSignIn';
+import { PasswordSignIn } from '../components/PasswordSignIn';
 
-const PHONE_REGEX = /^\+998\d{9}$/;
+/** Accounts that only a development server has (`seed-demo`), so the password is no secret. */
+const TEST_PASSWORD = 'Demo2026x';
+const TEST_EMPLOYEES = [
+  { login: 'xodim-a', password: TEST_PASSWORD, label: 'Demo xodim' },
+  { login: 'rahbar', password: TEST_PASSWORD, label: 'Demo rahbar' },
+];
+
+interface PublicConfig {
+  synthetic_accounts_enabled: boolean;
+  live_intake_enabled: boolean;
+  google_client_id: string | null;
+}
 
 export const AuthScreen: React.FC<{
   onAuthenticated: (nextRoute: AppRoute) => void;
   onOpenPublicMap: () => void;
 }> = ({ onAuthenticated, onOpenPublicMap }) => {
-  const {
-    state,
-    regions,
-    completeSignIn,
-  } = useApp();
+  const { state, regions, completeSignIn } = useApp();
   const locale = state.locale;
 
-  const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [phone, setPhone] = useState('+998');
-  const [fullName, setFullName] = useState('');
-  const [password, setPassword] = useState('');
-  const [isEmployeeApp, setIsEmployeeApp] = useState(false);
-  const [organizationId, setOrganizationId] = useState('');
-  const [regionId, setRegionId] = useState(regions[0]?.id ?? 'UZ-TK');
-  const [organizationName, setOrganizationName] = useState('');
-  const [department, setDepartment] = useState('');
-  const [verificationRef, setVerificationRef] = useState('');
-  const [localError, setLocalError] = useState<string | null>(null);
-
+  const [mode, setMode] = useState<'citizen' | 'employee'>('citizen');
+  const [applying, setApplying] = useState(false);
+  const [config, setConfig] = useState<PublicConfig | null>(null);
+  const [configAttempt, setConfigAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [challenge, setChallenge] = useState<OtpChallenge | null>(null);
-  const [organizations, setOrganizations] = useState<{ id: string; name: string }[]>([]);
-  // Test accounts are offered and registered only where the server says it accepts them.
-  const [acceptsTestAccounts, setAcceptsTestAccounts] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    callApi<{ synthetic_accounts_enabled: boolean; live_intake_enabled: boolean }>('/public/config')
-      .then((config) => {
-        if (active) {
-          setAcceptsTestAccounts(config.synthetic_accounts_enabled && !config.live_intake_enabled);
-        }
-      })
-      .catch(() => undefined); // Submitting the form reports an unreachable server.
-    callApi<{ items: { id: string; name: string }[] }>('/public/registration/organizations')
-      .then(({ items }) => {
+    callApi<PublicConfig>('/public/config')
+      .then((loaded) => {
         if (!active) return;
-        setOrganizations(items);
-        setOrganizationId(items[0]?.id ?? '');
+        setConfig(loaded);
+        setError(null);
       })
-      .catch(() => undefined);
+      .catch((err: unknown) => {
+        if (active) setError(apiErrorText(locale, err));
+      });
     return () => {
       active = false;
     };
-  }, []);
+  }, [configAttempt, locale]);
 
-  const requestCode = async (request: Promise<OtpChallenge>) => {
-    setBusy(true);
-    try {
-      setChallenge(await request);
-    } catch (err) {
-      setLocalError(apiErrorText(locale, err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRequestOtp = (e: React.FormEvent) => {
-    e.preventDefault();
-    setLocalError(null);
-    const cleanPhone = phone.trim();
-    if (!PHONE_REGEX.test(cleanPhone)) {
-      setLocalError(
-        L10n.pick(
-          locale,
-          'Telefon raqami +998XXXXXXXXX formatida bo‘lishi kerak.',
-          'Телефон должен быть в формате +998XXXXXXXXX.',
-          'Phone number must match +998XXXXXXXXX.'
-        )
-      );
-      return;
-    }
-
-    if (mode === 'login') {
-      void requestCode(userSession.requestLoginOtp(cleanPhone));
-      return;
-    }
-
-    if (fullName.trim().length < 2) {
-      setLocalError(
-        L10n.pick(
-          locale,
-          'To‘liq ism kamida 2 ta belgidan iborat bo‘lishi kerak.',
-          'Полное имя должно содержать минимум 2 символа.',
-          'Full name must be at least 2 characters.'
-        )
-      );
-      return;
-    }
-
-    const hasLetter = /[A-Za-zА-Яа-яЁё]/.test(password);
-    const hasDigit = /\d/.test(password);
-    if (password.length < 8 || !hasLetter || !hasDigit) {
-      setLocalError(L10n.text(locale, 'password_rules'));
-      return;
-    }
-
-    void requestCode(
-      userSession.requestRegisterOtp({
-        phone: cleanPhone,
-        password,
-        fullName: fullName.trim(),
-        isEmployeeApplication: isEmployeeApp,
-        organizationId: organizationId || null,
-        organizationName: organizationName.trim(),
-        regionId,
-        department: department.trim(),
-        verificationReference: verificationRef.trim(),
-        isSynthetic: acceptsTestAccounts,
-      })
-    );
-  };
+  // Test accounts are offered and registered only where the server says it accepts them.
+  const acceptsTestAccounts = Boolean(
+    config?.synthetic_accounts_enabled && !config.live_intake_enabled
+  );
 
   const handleSignedIn = async (account: UserAccountEntity) => {
     await completeSignIn();
     onAuthenticated(isAccountEmployee(account) ? { name: 'registry' } : { name: 'home' });
   };
 
-  if (challenge) {
-    return (
-      <div className="max-w-md mx-auto p-4 sm:p-6 space-y-4">
-        <div className="flex flex-col items-center text-center gap-2 pt-1">
-          <BrandLogo size="lg" />
-          <p className="font-display text-lg font-extrabold text-[var(--ink)]">FVV GIS</p>
-        </div>
-        <SectionCard>
-          <SignInCodeSteps
-            locale={locale}
-            session={userSession}
-            challenge={challenge}
-            onCancel={() => setChallenge(null)}
-            onSignedIn={handleSignedIn}
-          />
-        </SectionCard>
-      </div>
-    );
-  }
+  const signInCitizen = async (request: () => Promise<UserAccountEntity>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await handleSignedIn(await request());
+    } catch (err) {
+      setError(apiErrorText(locale, err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const signInTestCitizen = async () => {
+    const result = await userSession.signInWithPassword('fuqaro', TEST_PASSWORD);
+    if (result.kind !== 'signedIn') throw new Error('The test citizen has no authenticator');
+    return result.account;
+  };
+
+  const tab = (id: 'citizen' | 'employee', label: string, Icon: typeof UserRound) => (
+    <button
+      type="button"
+      onClick={() => {
+        setMode(id);
+        setApplying(false);
+      }}
+      aria-pressed={mode === id}
+      data-testid={`auth_mode_${id}`}
+      className={`flex-1 py-2.5 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+        mode === id
+          ? 'bg-[var(--primary)] text-[var(--on-primary)]'
+          : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+      }`}
+    >
+      <Icon className="w-4 h-4" />
+      <span>{label}</span>
+    </button>
+  );
 
   return (
     <div className="max-w-md mx-auto p-4 sm:p-6 space-y-4">
@@ -170,254 +113,98 @@ export const AuthScreen: React.FC<{
       </div>
 
       <div className="flex rounded-2xl bg-[var(--surface)] border border-[var(--outline)]/50 p-1">
-        <button
-          type="button"
-          onClick={() => {
-            setMode('login');
-            setLocalError(null);
-          }}
-          data-testid="auth_mode_login"
-          className={`flex-1 py-2.5 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-            mode === 'login'
-              ? 'bg-[var(--primary)] text-[var(--on-primary)]'
-              : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-          }`}
-        >
-          <LogIn className="w-4 h-4" />
-          <span>{L10n.text(locale, 'login')}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setMode('register');
-            setLocalError(null);
-          }}
-          data-testid="auth_mode_register"
-          className={`flex-1 py-2.5 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-            mode === 'register'
-              ? 'bg-[var(--primary)] text-[var(--on-primary)]'
-              : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-          }`}
-        >
-          <UserPlus className="w-4 h-4" />
-          <span>{L10n.text(locale, 'register')}</span>
-        </button>
+        {tab('citizen', L10n.text(locale, 'citizen'), UserRound)}
+        {tab('employee', L10n.text(locale, 'employeeTab'), ShieldCheck)}
       </div>
 
-      {/* Quick Demo Accounts */}
-      {mode === 'login' && acceptsTestAccounts && (
-        <SectionCard
-          title={L10n.pick(locale, 'Tezkor demo hisoblar', 'Быстрый вход (Демо)', 'Quick demo accounts')}
-        >
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => setPhone('+998900000001')}
-              data-testid="demo_phone_citizen"
-              className={`px-3 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
-                phone === '+998900000001'
-                  ? 'bg-[var(--primary-container)] text-[var(--on-primary-container)] border-[var(--primary)]'
-                  : 'bg-[var(--surface-elevated)]/60 text-[var(--ink)] border-[var(--outline)]/50'
-              }`}
-            >
-              {L10n.text(locale, 'citizen')} · 0001
-            </button>
-            <button
-              type="button"
-              onClick={() => setPhone('+998900000011')}
-              data-testid="demo_phone_employee"
-              className={`px-3 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
-                phone === '+998900000011'
-                  ? 'bg-[var(--primary-container)] text-[var(--on-primary-container)] border-[var(--primary)]'
-                  : 'bg-[var(--surface-elevated)]/60 text-[var(--ink)] border-[var(--outline)]/50'
-              }`}
-            >
-              Inspector · 0011
-            </button>
-            <button
-              type="button"
-              onClick={() => setPhone('+998900000031')}
-              data-testid="demo_phone_supervisor"
-              className={`px-3 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
-                phone === '+998900000031'
-                  ? 'bg-[var(--primary-container)] text-[var(--on-primary-container)] border-[var(--primary)]'
-                  : 'bg-[var(--surface-elevated)]/60 text-[var(--ink)] border-[var(--outline)]/50'
-              }`}
-            >
-              Supervisor · 0031
-            </button>
+      {mode === 'citizen' ? (
+        <SectionCard>
+          <div className="space-y-4">
+            <p className="text-sm text-center text-[var(--ink-muted)]">
+              {L10n.text(locale, 'citizenSignInHint')}
+            </p>
+            {config?.google_client_id && (
+              <GoogleSignIn
+                locale={locale}
+                clientId={config.google_client_id}
+                busy={busy}
+                onCredential={(credential) =>
+                  void signInCitizen(() => userSession.signInWithGoogle(credential))
+                }
+              />
+            )}
+            {config && !config.google_client_id && (
+              <p
+                data-testid="auth_google_missing"
+                className="text-xs font-semibold text-center text-[var(--ink)]"
+              >
+                {L10n.text(locale, 'googleNotConfiguredMsg')}
+              </p>
+            )}
+            {acceptsTestAccounts && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void signInCitizen(signInTestCitizen)}
+                data-testid="demo_login_fuqaro"
+                className="w-full h-11 rounded-xl border border-[var(--outline)]/50 bg-[var(--surface-elevated)]/60 text-xs font-bold text-[var(--ink)] cursor-pointer disabled:opacity-50"
+              >
+                Demo fuqaro
+              </button>
+            )}
+            {error && (
+              <div className="text-center space-y-2">
+                <p data-testid="auth_error" className="text-xs font-semibold text-[var(--error)]">
+                  {error}
+                </p>
+                {!config && (
+                  <button
+                    type="button"
+                    onClick={() => setConfigAttempt((n) => n + 1)}
+                    className="px-4 h-10 rounded-xl border border-[var(--outline)] text-xs font-bold text-[var(--ink)] cursor-pointer"
+                  >
+                    {L10n.text(locale, 'retry')}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </SectionCard>
+      ) : applying ? (
+        <SectionCard title={L10n.text(locale, 'employee')}>
+          <EmployeeApplicationForm
+            locale={locale}
+            regions={regions}
+            isSynthetic={acceptsTestAccounts}
+            onCancel={() => setApplying(false)}
+            onSignedIn={handleSignedIn}
+          />
+        </SectionCard>
+      ) : (
+        <SectionCard>
+          <div className="space-y-4">
+            <PasswordSignIn
+              locale={locale}
+              session={userSession}
+              onSignedIn={handleSignedIn}
+              testAccounts={acceptsTestAccounts ? TEST_EMPLOYEES : []}
+            />
+            <div className="text-center space-y-1.5 pt-1 border-t border-[var(--outline)]/35">
+              <p className="text-xs text-[var(--ink-muted)] pt-2">
+                {L10n.text(locale, 'forgotPasswordHint')}
+              </p>
+              <button
+                type="button"
+                onClick={() => setApplying(true)}
+                data-testid="auth_apply_button"
+                className="py-1.5 text-xs font-bold text-[var(--primary)] cursor-pointer hover:underline"
+              >
+                {L10n.text(locale, 'employeeApplyPrompt')}
+              </button>
+            </div>
           </div>
         </SectionCard>
       )}
-
-      <SectionCard>
-        <form onSubmit={handleRequestOtp} className="space-y-3.5">
-          <div>
-            <label className="block text-xs font-semibold text-[var(--ink-muted)] mb-1">
-              {L10n.text(locale, 'phone')}
-            </label>
-            <input
-              type="tel"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="+998901234567"
-              data-testid="auth_phone_input"
-              className="w-full h-11 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3.5 text-sm font-mono text-[var(--ink)] focus:outline-none focus:border-[var(--primary)]"
-            />
-          </div>
-
-          {mode === 'register' && (
-            <>
-              <div>
-                <label className="block text-xs font-semibold text-[var(--ink-muted)] mb-1">
-                  {L10n.text(locale, 'name')}
-                </label>
-                <input
-                  type="text"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  data-testid="auth_fullname_input"
-                  className="w-full h-11 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3.5 text-sm text-[var(--ink)] focus:outline-none focus:border-[var(--primary)]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[var(--ink-muted)] mb-1">
-                  {L10n.text(locale, 'password')}
-                </label>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={L10n.text(locale, 'password_rules')}
-                  data-testid="auth_password_input"
-                  className="w-full h-11 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3.5 text-sm text-[var(--ink)] focus:outline-none focus:border-[var(--primary)]"
-                />
-              </div>
-
-              <div className="pt-1">
-                <p className="text-xs font-semibold text-[var(--ink-muted)] mb-2">
-                  {L10n.pick(locale, 'Hisob turi', 'Тип аккаунта', 'Account type')}
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsEmployeeApp(false)}
-                    className={`py-2.5 px-3 rounded-xl border text-xs font-bold cursor-pointer ${
-                      !isEmployeeApp
-                        ? 'bg-[var(--primary-container)] text-[var(--on-primary-container)] border-[var(--primary)]'
-                        : 'bg-[var(--surface-elevated)]/40 text-[var(--ink)] border-[var(--outline)]/50'
-                    }`}
-                  >
-                    {L10n.text(locale, 'citizen')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsEmployeeApp(true)}
-                    data-testid="auth_type_employee"
-                    className={`py-2.5 px-3 rounded-xl border text-xs font-bold cursor-pointer inline-flex items-center justify-center gap-1 ${
-                      isEmployeeApp
-                        ? 'bg-[var(--primary-container)] text-[var(--on-primary-container)] border-[var(--primary)]'
-                        : 'bg-[var(--surface-elevated)]/40 text-[var(--ink)] border-[var(--outline)]/50'
-                    }`}
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span className="truncate">{L10n.text(locale, 'employee')}</span>
-                  </button>
-                </div>
-              </div>
-
-              {isEmployeeApp && (
-                <div className="space-y-3 pt-1 border-t border-[var(--outline)]/35">
-                  <div>
-                    <label className="block text-xs font-semibold text-[var(--ink-muted)] mb-1">
-                      {L10n.text(locale, 'organization')}
-                    </label>
-                    {organizations.length > 0 ? (
-                      <select
-                        value={organizationId}
-                        onChange={(e) => setOrganizationId(e.target.value)}
-                        className="w-full h-11 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3 text-sm text-[var(--ink)]"
-                      >
-                        {organizations.map((org) => (
-                          <option key={org.id} value={org.id}>
-                            {org.name}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        type="text"
-                        value={organizationName}
-                        onChange={(e) => setOrganizationName(e.target.value)}
-                        className="w-full h-11 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3.5 text-sm text-[var(--ink)]"
-                      />
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-[var(--ink-muted)] mb-1">
-                      {L10n.text(locale, 'region')}
-                    </label>
-                    <select
-                      value={regionId}
-                      onChange={(e) => setRegionId(e.target.value)}
-                      className="w-full h-11 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3 text-sm text-[var(--ink)]"
-                    >
-                      {regions.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {localizedRegionName(r, locale)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-[var(--ink-muted)] mb-1">
-                      {L10n.text(locale, 'department')}
-                    </label>
-                    <input
-                      type="text"
-                      value={department}
-                      data-testid="auth_department_input"
-                      onChange={(e) => setDepartment(e.target.value)}
-                      className="w-full h-11 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3.5 text-sm text-[var(--ink)]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-[var(--ink-muted)] mb-1">
-                      {L10n.text(locale, 'reference')}
-                    </label>
-                    <input
-                      type="text"
-                      value={verificationRef}
-                      data-testid="auth_reference_input"
-                      onChange={(e) => setVerificationRef(e.target.value)}
-                      className="w-full h-11 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3.5 text-sm text-[var(--ink)]"
-                    />
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-
-          {localError && (
-            <p data-testid="auth_error" className="text-xs font-semibold text-[var(--error)]">
-              {localError}
-            </p>
-          )}
-
-          <button
-            type="submit"
-            disabled={busy}
-            data-testid="auth_continue_button"
-            className="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-sm font-bold hover:opacity-95 cursor-pointer disabled:opacity-50"
-          >
-            {L10n.text(locale, 'continue')}
-          </button>
-        </form>
-      </SectionCard>
 
       <button
         type="button"

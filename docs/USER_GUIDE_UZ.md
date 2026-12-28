@@ -4,15 +4,15 @@ FVV GIS Uzbekistan mustaqil platformadir. Favqulodda holatda ilovadagi murojaatn
 
 ## Fuqaro
 
-1. Telefon raqamingizni kiriting va OTP kodini tasdiqlang. Test muhiti ko‘rsatgan test kodi haqiqiy SMS deb hisoblanmaydi.
+1. “Kirish” → “Fuqaro” bo‘limida Google tugmasini bosing va hisobingizni tanlang. Alohida ro‘yxatdan o‘tish yoki parol kerak emas.
 2. Ommaviy xaritada faqat ommaga chiqarishga ruxsat berilgan joylarni ko‘ring. Ko‘rinmayotgan obyekt mavjud emas yoki ishlamaydi degan xulosa qilmang.
-3. Murojaat bo‘limida turini, tavsifini va ixtiyoriy joylashuv/fotosuratni kiriting. GPSga ruxsat bermasdan ham tavsif yuborish mumkin.
+3. Murojaat bo‘limida turini, tavsifini va ixtiyoriy joylashuv/fotosuratni kiriting. Telefon qoldirmasangiz, xodimlar Google emailingizni ko‘radi. GPSga ruxsat bermasdan ham tavsif yuborish mumkin.
 4. Mening murojaatlarim bo‘limida qabul qilish va ko‘rib chiqish holatini kuzating. Qabul qilingan yozuv tasdiqlangan favqulodda hodisa degani emas.
 5. Profil orqali til, mavzu, bildirishnoma va akkaunt sozlamalarini boshqaring. O‘chirishda amaldagi saqlash siyosati va legal holdlar hisobga olinadi.
 
 ## Xodim
 
-1. Xodim arizasini to‘ldiring. Ariza tasdiqlanmaguncha ichki ma’lumotlarga ruxsat berilmaydi.
+1. “Kirish” → “Xodim” bo‘limida login va parolingizni kiriting. Loginingiz bo‘lmasa, “Xodim arizasini yuboring” orqali login-parol tanlab ariza to‘ldiring. Ariza tasdiqlanmaguncha ichki ma’lumotlarga ruxsat berilmaydi.
 2. Vakolatli administrator tekshirgach, tayinlangan hudud/kategoriya doirasidagi operativ xarita va reyestr ochiladi.
 3. Obyekt qo‘shishda kategoriya, geometriya, umumiy ma’lumot, texnik qiymatlar va hujjatlarni kiriting. Noma’lum qiymatni nol bilan to‘ldirmang.
 4. Qoralama va yuborilgan yozuv holatini tekshiring. Umumiy xaritada tasdiqlanib nashr qilingan versiya ishlatiladi.
@@ -27,4 +27,4 @@ FVV GIS Uzbekistan mustaqil platformadir. Favqulodda holatda ilovadagi murojaatn
 
 Nashr etilgan va belgilangan obyektni fuqarolarga chiqarish uchun pasportidagi “Fuqarolar xaritasiga chiqarish” tugmasini bosing.
 
-Administrator MFA bilan kiradi. Xodimning tashkilotga mansubligi tasdiqlangandan keyingina mos rol va hudud tayinlanadi. O‘z arizasini/o‘z yuborgan obyektini tasdiqlash mumkin emas. Fuqarolarga chiqarish xodimlar uchun tasdiqlashdan alohida qarordir. Faoliyat auditda qayd etiladi; super-administrator ham auditdan ozod emas.
+Administrator login, parol va autentifikator kodi bilan kiradi. Parolini unutgan xodimga “Yangi parol” tugmasi vaqtinchalik parol beradi; u faqat bir marta ko‘rsatiladi, uni xodimga shaxsan yetkazing. Xodimning tashkilotga mansubligi tasdiqlangandan keyingina mos rol va hudud tayinlanadi. O‘z arizasini/o‘z yuborgan obyektini tasdiqlash mumkin emas. Fuqarolarga chiqarish xodimlar uchun tasdiqlashdan alohida qarordir. Faoliyat auditda qayd etiladi; super-administrator ham auditdan ozod emas.

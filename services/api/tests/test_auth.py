@@ -1,159 +1,300 @@
-"""Real database/API authentication checks; development OTP never sends external messages."""
-from datetime import timedelta
+"""Real database/API authentication checks; Google's keys are replaced by a key made here."""
+from datetime import datetime, timedelta, timezone
+import json
+import time
+from types import SimpleNamespace
 from uuid import uuid4
 
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
+import jwt
 import pyotp
+import pytest
 from sqlalchemy import select
 
+from app.core.config import settings
+from app.core.security import hash_password
 from app.db.base import utcnow
-from app.models import EmployeeVerification, OTPChallenge, Organization, RoleAssignment, User, UserProfile
+from app.models import EmployeeVerification, MFAChallenge, Organization, RoleAssignment, User, UserProfile
+
+CLIENT_ID = "synthetic-test.apps.googleusercontent.com"
+PASSWORD = "Parol2026x"
+KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
 
-def phone():
-    return f"+99890{int(uuid4().hex[:10], 16) % 10_000_000:07d}"
+def new_login():
+    return f"qa-{uuid4().hex[:12]}"
 
 
-def register(client, **fields):
-    payload = {"phone": phone(), "password": "Parol2026x", "full_name": "SINTETIK TEST", "account_type": "citizen", "is_synthetic": True, **fields}
-    response = client.post("/api/v1/auth/register", json=payload)
-    assert response.status_code == 202, response.text
-    return payload, response.json()
+def bearer(tokens):
+    return {"Authorization": f"Bearer {tokens['access_token']}"}
 
 
-def verify(client, challenge):
-    response = client.post("/api/v1/auth/verify-phone", json={
-        "challenge_id": challenge["challenge_id"], "code": challenge["dev_otp"], "device_id": "qa-auth-device",
-    })
-    assert response.status_code == 200, response.text
-    return response.json()
+def apply(client, **fields):
+    payload = {"login": new_login(), "password": PASSWORD, "full_name": "SINTETIK TEST", "organization_name": "SINTETIK",
+               "department": "Sinov bo‘limi", "region_id": "UZ-TK", "is_synthetic": True, **fields}
+    return payload, client.post("/api/v1/auth/register", json=payload)
 
 
-def test_citizen_registration_otp_session_and_refresh_rotation(client):
-    _, challenge = register(client)
-    wrong = "000000" if challenge["dev_otp"] != "000000" else "111111"
-    assert client.post("/api/v1/auth/verify-phone", json={"challenge_id": challenge["challenge_id"], "code": wrong}).status_code == 400
-    tokens = verify(client, challenge)
-    assert tokens["user"]["role"] == "citizen"
-    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
-    assert client.get("/api/v1/users/me", headers=headers).status_code == 200
+def sign_in(client, login, password=PASSWORD):
+    return client.post("/api/v1/auth/login", json={"login": login, "password": password})
+
+
+def staff(db, role="verified_employee", **fields):
+    user = User(login=new_login(), full_name="SINTETIK QA", role=role, employee_status="verified", is_synthetic=True,
+                password_hash=hash_password(PASSWORD), **fields)
+    db.add(user)
+    db.flush()
+    db.add(UserProfile(user_id=user.id))
+    db.add(RoleAssignment(user_id=user.id, role_id=role, max_sensitivity="confidential"))
+    db.commit()
+    return user
+
+
+@pytest.fixture
+def google(monkeypatch):
+    """Signs ID tokens the way Google does; only the download of its public keys is intercepted."""
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "synthetic")])
+    now = datetime.now(timezone.utc)
+    certificate = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(KEY.public_key())
+                   .serial_number(1).not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=1))
+                   .sign(KEY, hashes.SHA256()))
+    certificates = {"key-1": certificate.public_bytes(serialization.Encoding.PEM).decode()}
+    monkeypatch.setattr("google.auth.transport.requests.Request.__call__",
+                        lambda *args, **kwargs: SimpleNamespace(status=200, data=json.dumps(certificates).encode()))
+    monkeypatch.setattr(settings, "google_client_id", CLIENT_ID)
+
+    def credential(key=KEY, **claims):
+        issued = int(time.time())
+        return jwt.encode({"iss": "https://accounts.google.com", "aud": CLIENT_ID, "sub": uuid4().hex,
+                           "email": "citizen@example.test", "email_verified": True, "name": "Sinov Fuqaro",
+                           "iat": issued, "exp": issued + 3600, **claims}, key, algorithm="RS256", headers={"kid": "key-1"})
+    return credential
+
+
+def google_sign_in(client, credential):
+    return client.post("/api/v1/auth/google", json={"credential": credential, "device_id": "qa"})
+
+
+def test_citizen_signs_in_with_google_and_returns_to_the_same_account(client, google):
+    first = google_sign_in(client, google(sub="g-1"))
+    assert first.status_code == 200, first.text
+    user = first.json()["user"]
+    assert (user["role"], user["email"], user["full_name"]) == ("citizen", "citizen@example.test", "Sinov Fuqaro")
+    assert not user["has_password"] and user["login"] is None
+    # The email may change at Google; the account follows Google's own identifier.
+    again = google_sign_in(client, google(sub="g-1", email="new@example.test")).json()["user"]
+    assert (again["id"], again["email"]) == (user["id"], "new@example.test")
+    assert google_sign_in(client, google(sub="g-2")).json()["user"]["id"] != user["id"]
+
+
+@pytest.mark.parametrize("claims, status", [
+    ({"aud": "another-app.apps.googleusercontent.com"}, 401),
+    ({"iss": "https://attacker.example"}, 401),
+    ({"iat": int(time.time()) - 7200, "exp": int(time.time()) - 3600}, 401),
+    ({"email_verified": False}, 403),
+])
+def test_unsuitable_google_tokens_are_refused(client, google, claims, status):
+    assert google_sign_in(client, google(**claims)).status_code == status
+
+
+def test_forged_google_token_is_refused(client, google):
+    forged = google(key=rsa.generate_private_key(public_exponent=65537, key_size=2048))
+    response = google_sign_in(client, forged)
+    assert response.status_code == 401 and response.json()["detail"]["code"] == "invalid_google_credential"
+    assert google_sign_in(client, "x" * 40).status_code == 401
+
+
+def test_google_outage_and_missing_configuration_are_reported(client, google, monkeypatch):
+    from google.auth.exceptions import TransportError
+
+    def unreachable(*args, **kwargs):
+        raise TransportError("offline")
+
+    monkeypatch.setattr("google.auth.transport.requests.Request.__call__", unreachable)
+    assert google_sign_in(client, google()).json()["detail"]["code"] == "google_unavailable"
+    monkeypatch.setattr(settings, "google_client_id", "")
+    assert google_sign_in(client, google()).json()["detail"]["code"] == "google_not_configured"
+    assert client.get("/api/v1/public/config").json()["google_client_id"] is None
+
+
+def test_google_never_opens_an_employee_account(client, db, google):
+    employee = staff(db, email="citizen@example.test")
+    assert google_sign_in(client, google()).json()["user"]["id"] != employee.id
+    employee.google_sub = "g-staff"
+    db.commit()
+    assert google_sign_in(client, google(sub="g-staff")).status_code == 403
+
+
+def test_suspended_citizen_cannot_return_through_google(client, db, google):
+    user_id = google_sign_in(client, google(sub="g-3")).json()["user"]["id"]
+    db.get(User, user_id).is_active = False
+    db.commit()
+    assert google_sign_in(client, google(sub="g-3")).status_code == 401
+
+
+def test_deleted_account_keeps_no_identity(client, db, google):
+    tokens = google_sign_in(client, google(sub="g-4")).json()
+    assert client.delete("/api/v1/users/me", headers=bearer(tokens)).status_code == 200
+    user = db.get(User, tokens["user"]["id"])
+    assert (user.google_sub, user.email, user.login, user.phone, user.password_hash) == (None,) * 5
+    assert google_sign_in(client, google(sub="g-4")).json()["user"]["id"] != user.id
+
+
+def test_refresh_rotation_ends_a_reused_session(client):
+    tokens = apply(client)[1].json()
     rotated = client.post("/api/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
     assert rotated.status_code == 200, rotated.text
     assert rotated.json()["refresh_token"] != tokens["refresh_token"]
     assert client.post("/api/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]}).status_code == 401
-    assert client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {rotated.json()['access_token']}"}).status_code == 401
+    assert client.get("/api/v1/users/me", headers=bearer(rotated.json())).status_code == 401
 
 
-def test_phone_and_password_registration_then_password_login(client, db):
-    payload, challenge = register(client)
-    tokens = verify(client, challenge)
-    assert tokens["user"]["role"] == "citizen"
-    stored = db.scalar(select(User).where(User.phone == payload["phone"]))
-    assert stored.password_hash and "Parol2026x" not in stored.password_hash
-    ok = client.post("/api/v1/auth/login/password", json={"phone": payload["phone"], "password": "Parol2026x"})
-    assert ok.status_code == 200, ok.text
-    assert ok.json()["user"]["phone"] == payload["phone"]
-    wrong = client.post("/api/v1/auth/login/password", json={"phone": payload["phone"], "password": "Notogri999"})
-    assert wrong.status_code == 401
-    unknown = client.post("/api/v1/auth/login/password", json={"phone": phone(), "password": "Parol2026x"})
-    assert unknown.status_code == 401 and unknown.json()["detail"]["code"] == "invalid_credentials"
+def test_employee_signs_in_with_login_and_password(client, db):
+    payload, created = apply(client, phone="90 123 45 67")
+    assert created.status_code == 201, created.text
+    stored = db.scalar(select(User).where(User.login == payload["login"]))
+    assert stored.phone == "+998901234567" and PASSWORD not in stored.password_hash
+    ok = sign_in(client, f" {payload['login'].upper()} ")
+    assert ok.status_code == 200 and ok.json()["user"]["login"] == payload["login"]
+    wrong, unknown = sign_in(client, payload["login"], "Notogri999"), sign_in(client, new_login())
+    assert wrong.status_code == unknown.status_code == 401
+    assert wrong.json()["detail"] == unknown.json()["detail"]
 
 
-def test_password_login_never_grants_administrators(client, db):
-    from app.core.security import hash_password
-    admin = User(phone=phone(), full_name="SINTETIK ADMIN", role="system_administrator", is_synthetic=True,
-                 phone_verified_at=utcnow(), password_hash=hash_password("Parol2026x"))
-    db.add(admin)
-    db.flush()
-    response = client.post("/api/v1/auth/login/password", json={"phone": admin.phone, "password": "Parol2026x"})
-    assert response.status_code == 403
-    assert response.json()["detail"]["code"] == "otp_required"
+@pytest.mark.parametrize("fields, status", [
+    ({"password": "onlyletters"}, 422), ({"password": "a1"}, 422), ({"login": "Ўзбек"}, 422), ({"login": "ab"}, 422),
+    ({"role": "super_administrator"}, 422), ({"region_id": "UZ-XX"}, 422), ({"department": " "}, 422),
+    ({"organization_name": ""}, 422), ({"phone": "123"}, 422), ({"is_synthetic": False}, 503),
+])
+def test_unsuitable_applications_are_refused(client, fields, status):
+    assert apply(client, **fields)[1].status_code == status
 
 
-def test_registration_requires_letter_and_digit_password(client):
-    response = client.post("/api/v1/auth/register", json={
-        "phone": phone(), "password": "onlyletters", "full_name": "SINTETIK TEST", "is_synthetic": True,
-    })
-    assert response.status_code == 422
+def test_login_can_be_taken_once(client):
+    payload, _ = apply(client)
+    response = apply(client, login=payload["login"].upper())[1]
+    assert response.status_code == 409 and response.json()["detail"]["code"] == "login_taken"
 
 
-def test_registration_rejects_client_role_injection_and_expired_otp(client, db):
-    response = client.post("/api/v1/auth/register", json={
-        "phone": phone(), "full_name": "SINTETIK TEST", "is_synthetic": True, "role": "super_administrator",
-    })
-    assert response.status_code == 422
-    _, challenge = register(client)
-    row = db.get(OTPChallenge, challenge["challenge_id"])
-    row.expires_at = utcnow() - timedelta(seconds=1)
-    db.commit()
-    assert client.post("/api/v1/auth/verify-phone", json={"challenge_id": row.id, "code": challenge["dev_otp"]}).status_code == 400
+def test_password_guessing_is_stopped_for_known_and_unknown_logins(client, db):
+    for login in (staff(db).login, new_login()):
+        for _ in range(10):
+            assert sign_in(client, login, "Notogri999").status_code == 401
+        assert sign_in(client, login).status_code == 429
+
+
+def test_test_accounts_do_not_work_on_a_real_server(client, db, monkeypatch):
+    employee = staff(db)
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setattr("app.main.rate_limited", _never_limited)
+    assert sign_in(client, employee.login).status_code == 403
+
+
+async def _never_limited(request):
+    return False
 
 
 def test_employee_application_requires_independent_approval(client, db):
     org = Organization(name="SINTETIK QA tashkilot", is_synthetic=True)
     db.add(org)
     db.flush()
-    _, challenge = register(client, account_type="employee", organization_id=org.id,
-                            department="Sinov bo‘limi", region_id="UZ-TK", requested_role="super_administrator")
-    pending = verify(client, challenge)
+    pending = apply(client, organization_id=org.id, requested_role="super_administrator")[1].json()
     assert pending["user"]["role"] == "pending_employee"
     assert pending["user"]["employee_status"] == "pending_verification"
-    pending_headers = {"Authorization": f"Bearer {pending['access_token']}"}
-    assert client.get("/api/v1/infrastructure", headers=pending_headers).status_code == 403
-    admin = User(phone=phone(), full_name="SINTETIK QA admin", role="super_administrator", employee_status="verified", is_synthetic=True)
-    db.add(admin)
-    db.flush()
-    db.add(UserProfile(user_id=admin.id))
-    db.add(RoleAssignment(user_id=admin.id, role_id="super_administrator", max_sensitivity="confidential"))
-    db.flush()
+    assert client.get("/api/v1/infrastructure", headers=bearer(pending)).status_code == 403
     from app.api.auth import issue_session
-    admin_token = issue_session(db, admin, mfa_verified=True)["access_token"]
+    admin = bearer(issue_session(db, staff(db, "super_administrator"), mfa_verified=True))
     db.commit()
+    listed = client.get("/api/v1/admin/employee-verifications", headers=admin).json()["items"]
+    assert pending["user"]["login"] in [item["login"] for item in listed]
     verification = db.scalar(select(EmployeeVerification).where(EmployeeVerification.user_id == pending["user"]["id"]))
-    decision = client.post(f"/api/v1/admin/employee-verifications/{verification.id}/approve", headers={"Authorization": f"Bearer {admin_token}"},
+    decision = client.post(f"/api/v1/admin/employee-verifications/{verification.id}/approve", headers=admin,
                            json={"role": "verified_employee", "region_id": "UZ-TK", "organization_id": org.id, "reference": "SYNTHETIC-APPROVED"})
     assert decision.status_code == 200, decision.text
-    assert decision.json()["role"] == "verified_employee"
-    assert client.get("/api/v1/users/me", headers=pending_headers).status_code == 401
+    assert client.get("/api/v1/users/me", headers=bearer(pending)).status_code == 401
+    assert sign_in(client, pending["user"]["login"]).json()["user"]["role"] == "verified_employee"
 
 
 def test_administrator_must_enroll_mfa_and_cannot_reuse_challenge(client, db):
-    admin = User(phone=phone(), full_name="SINTETIK QA MFA", role="system_administrator", employee_status="verified", is_synthetic=True)
-    db.add(admin)
-    db.flush()
-    db.add(UserProfile(user_id=admin.id))
-    db.add(RoleAssignment(user_id=admin.id, role_id="system_administrator", max_sensitivity="confidential"))
-    db.commit()
-    login = client.post("/api/v1/auth/login", json={"phone": admin.phone})
-    assert login.status_code == 202
-    limited = verify(client, login.json())
-    assert limited["mfa_required"] and "access_token" not in limited
-    enrollment = client.post("/api/v1/auth/mfa/enroll", json={"challenge_token": limited["mfa_challenge_token"]})
-    assert enrollment.status_code == 200
-    payload = {"challenge_token": limited["mfa_challenge_token"], "code": pyotp.TOTP(enrollment.json()["secret"]).now()}
+    admin = staff(db, "system_administrator")
+    limited = sign_in(client, admin.login).json()
+    assert limited["mfa_required"] and limited["mfa_setup_required"] and "access_token" not in limited
+    token = {"challenge_token": limited["mfa_challenge_token"]}
+    secret = client.post("/api/v1/auth/mfa/enroll", json=token).json()["secret"]
+    payload = {**token, "code": pyotp.TOTP(secret).now()}
     verified = client.post("/api/v1/auth/mfa/verify", json=payload)
     assert verified.status_code == 200, verified.text
     assert verified.json()["user"]["mfa_enabled"]
     assert client.post("/api/v1/auth/mfa/verify", json=payload).status_code == 401
+    assert not sign_in(client, admin.login).json()["mfa_setup_required"]
+
+
+def test_authenticator_codes_cannot_be_guessed(client, db):
+    admin = staff(db, "system_administrator", mfa_enabled=True)
+    from app.core.security import encrypt_secret
+    secret = pyotp.random_base32()
+    admin.mfa_secret = encrypt_secret(secret)
+    db.commit()
+    good = pyotp.TOTP(secret).now()
+    bad = f"{(int(good) + 1) % 1_000_000:06d}"
+
+    def attempt(code, token):
+        return client.post("/api/v1/auth/mfa/verify", json={"challenge_token": token, "code": code}).status_code
+
+    for _ in range(2):
+        token = sign_in(client, admin.login).json()["mfa_challenge_token"]
+        assert [attempt(bad, token) for _ in range(5)] == [400] * 5
+        assert attempt(good, token) == 401
+    # Starting again does not give more guesses.
+    assert attempt(good, sign_in(client, admin.login).json()["mfa_challenge_token"]) == 429
+
+
+def test_changing_the_password_ends_other_sessions(client, db):
+    login = staff(db).login
+    here, elsewhere = sign_in(client, login).json(), sign_in(client, login).json()
+
+    def change(current, new):
+        return client.post("/api/v1/users/me/password", headers=bearer(here), json={"current_password": current, "new_password": new})
+
+    assert change("Notogri999", "Yangi2026x").status_code == 400
+    assert change(PASSWORD, "qisqa").status_code == 422
+    assert change(PASSWORD, "Yangi2026x").status_code == 200
+    assert client.get("/api/v1/users/me", headers=bearer(here)).status_code == 200
+    assert client.get("/api/v1/users/me", headers=bearer(elsewhere)).status_code == 401
+    assert sign_in(client, login).status_code == 401
+    assert sign_in(client, login, "Yangi2026x").status_code == 200
+
+
+def test_administrator_resets_a_forgotten_password(client, db, google):
+    from app.api.auth import issue_session
+    employee, boss = staff(db), staff(db, "super_administrator")
+    admin = staff(db, "system_administrator")
+    tokens = sign_in(client, employee.login).json()
+    headers = bearer(issue_session(db, admin, mfa_verified=True))
+    db.commit()
+
+    def reset(user_id, by=headers):
+        return client.post(f"/api/v1/admin/users/{user_id}/password", headers=by)
+
+    result = reset(employee.id)
+    assert result.status_code == 200, result.text
+    assert client.get("/api/v1/users/me", headers=bearer(tokens)).status_code == 401
+    assert sign_in(client, employee.login).status_code == 401
+    assert sign_in(client, employee.login, result.json()["temporary_password"]).status_code == 200
+    assert reset(boss.id).status_code == 403 and reset(admin.id).status_code == 403
+    assert reset(google_sign_in(client, google()).json()["user"]["id"]).status_code == 404
+    colleague = sign_in(client, staff(db).login).json()
+    assert reset(employee.id, bearer(colleague)).status_code == 403
 
 
 def test_device_logout_revokes_access_and_refresh(client):
-    _, challenge = register(client)
-    tokens = verify(client, challenge)
-    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
-    assert client.post("/api/v1/auth/logout", headers=headers).status_code == 200
-    assert client.get("/api/v1/users/me", headers=headers).status_code == 401
+    tokens = apply(client)[1].json()
+    assert client.post("/api/v1/auth/logout", headers=bearer(tokens)).status_code == 200
+    assert client.get("/api/v1/users/me", headers=bearer(tokens)).status_code == 401
     assert client.post("/api/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]}).status_code == 401
-
-
-def test_successful_registration_removes_duplicate_otp_personal_data(client, db):
-    _, challenge = register(client)
-    tokens = verify(client, challenge)
-    assert db.get(OTPChallenge, challenge["challenge_id"]) is None
-    replay = client.post("/api/v1/auth/verify-phone", json={
-        "challenge_id": challenge["challenge_id"], "code": challenge["dev_otp"],
-    })
-    assert replay.status_code == 400
-    assert tokens["user"]["full_name"] == "SINTETIK TEST"
 
 
 def test_expired_challenge_cleanup_preserves_active_authentication(db, monkeypatch):
@@ -165,12 +306,34 @@ def test_expired_challenge_cleanup_preserves_active_authentication(db, monkeypat
         yield db
 
     monkeypatch.setattr(worker, "SessionLocal", session)
-    expired = OTPChallenge(phone=phone(), purpose="register", code_hash="0" * 64,
-        registration_data={"full_name": "EXPIRED PERSONAL DETAILS"}, expires_at=utcnow() - timedelta(seconds=1))
-    active = OTPChallenge(phone=phone(), purpose="register", code_hash="0" * 64,
-        registration_data={"full_name": "ACTIVE REGISTRATION"}, expires_at=utcnow() + timedelta(minutes=5))
+    user = staff(db)
+    expired = MFAChallenge(user_id=user.id, expires_at=utcnow() - timedelta(seconds=1))
+    active = MFAChallenge(user_id=user.id, expires_at=utcnow() + timedelta(minutes=5))
     db.add_all([expired, active])
     db.commit()
     assert worker.expire_auth_challenges() >= 1
-    assert db.get(OTPChallenge, expired.id) is None
-    assert db.get(OTPChallenge, active.id) is not None
+    assert db.get(MFAChallenge, expired.id) is None
+    assert db.get(MFAChallenge, active.id) is not None
+
+
+def operator(db, monkeypatch, capsys, *arguments):
+    from contextlib import nullcontext
+    from app import cli
+
+    monkeypatch.setattr(cli, "SessionLocal", lambda: nullcontext(db))
+    monkeypatch.setattr("sys.argv", ["app.cli", *arguments])
+    cli.main()
+    return json.loads(capsys.readouterr().out)
+
+
+def test_operator_creates_and_recovers_an_administrator(client, db, monkeypatch, capsys):
+    login = new_login()
+    created = operator(db, monkeypatch, capsys, "create-admin", "--login", login, "--name", "SINTETIK Admin", "--synthetic")
+    limited = sign_in(client, login, created["temporary_password"])
+    assert limited.status_code == 200 and limited.json()["mfa_setup_required"]
+    user = db.get(User, created["id"])
+    user.mfa_enabled = True
+    db.commit()
+    recovered = operator(db, monkeypatch, capsys, "reset-password", "--login", login, "--reset-mfa")
+    assert sign_in(client, login, created["temporary_password"]).status_code == 401
+    assert sign_in(client, login, recovered["temporary_password"]).json()["mfa_setup_required"]

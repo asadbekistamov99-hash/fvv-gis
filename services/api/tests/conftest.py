@@ -28,10 +28,7 @@ def db():
 def client(db, monkeypatch):
     from app.main import app
     monkeypatch.setattr(settings, "app_env", "test")
-    monkeypatch.setattr(settings, "dev_otp_enabled", True)
-    monkeypatch.setattr(settings, "sms_provider", "development")
     monkeypatch.setattr(settings, "allow_synthetic_registration", True)
-    monkeypatch.setattr(settings, "otp_resend_seconds", 0)
     monkeypatch.setattr(settings, "live_intake_enabled", False)
 
     def override_db():

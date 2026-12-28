@@ -6,25 +6,26 @@
     "version": "0.1.0"
   },
   "paths": {
-    "/api/v1/auth/register": {
+    "/api/v1/auth/google": {
       "post": {
         "tags": [
           "Authentication"
         ],
-        "summary": "Register",
-        "operationId": "register_api_v1_auth_register_post",
+        "summary": "Login With Google",
+        "description": "Citizens sign in with Google; the account is created the first time.",
+        "operationId": "login_with_google_api_v1_auth_google_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RegisterRequest"
+                "$ref": "#/components/schemas/GoogleLoginRequest"
               }
             }
           },
           "required": true
         },
         "responses": {
-          "202": {
+          "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
@@ -45,25 +46,26 @@
         }
       }
     },
-    "/api/v1/auth/login/password": {
+    "/api/v1/auth/register": {
       "post": {
         "tags": [
           "Authentication"
         ],
-        "summary": "Login With Password",
-        "operationId": "login_with_password_api_v1_auth_login_password_post",
+        "summary": "Apply As Employee",
+        "description": "An employee chooses a login and password; internal data opens only after an administrator approves.",
+        "operationId": "apply_as_employee_api_v1_auth_register_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PasswordLoginRequest"
+                "$ref": "#/components/schemas/EmployeeApplicationRequest"
               }
             }
           },
           "required": true
         },
         "responses": {
-          "200": {
+          "201": {
             "description": "Successful Response",
             "content": {
               "application/json": {
@@ -95,46 +97,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PhoneRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/auth/verify-phone": {
-      "post": {
-        "tags": [
-          "Authentication"
-        ],
-        "summary": "Verify Phone",
-        "operationId": "verify_phone_api_v1_auth_verify_phone_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VerifyRequest"
+                "$ref": "#/components/schemas/PasswordLoginRequest"
               }
             }
           },
@@ -362,6 +325,51 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ProfileUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/users/me/password": {
+      "post": {
+        "tags": [
+          "Authentication",
+          "Profile"
+        ],
+        "summary": "Change Password",
+        "operationId": "change_password_api_v1_users_me_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChangeRequest"
               }
             }
           },
@@ -3660,6 +3668,52 @@
         }
       }
     },
+    "/api/v1/admin/users/{user_id}/password": {
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Reset Password",
+        "description": "Gives an employee a new temporary password, shown to the administrator once.",
+        "operationId": "reset_password_api_v1_admin_users__user_id__password_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/users/{user_id}/roles": {
       "post": {
         "tags": [
@@ -4095,6 +4149,136 @@
           "destination"
         ],
         "title": "DirectionsRequest"
+      },
+      "EmployeeApplicationRequest": {
+        "properties": {
+          "login": {
+            "type": "string",
+            "title": "Login"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 8,
+            "title": "Password"
+          },
+          "device_id": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Device Id",
+            "default": "unknown"
+          },
+          "full_name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 2,
+            "title": "Full Name"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "organization_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organization Id"
+          },
+          "organization_name": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Organization Name",
+            "default": ""
+          },
+          "department": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Department"
+          },
+          "region_id": {
+            "type": "string",
+            "title": "Region Id"
+          },
+          "district_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "District Id"
+          },
+          "verification_reference": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Reference"
+          },
+          "requested_role": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Requested Role",
+            "default": "verified_employee"
+          },
+          "is_synthetic": {
+            "type": "boolean",
+            "title": "Is Synthetic",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "login",
+          "password",
+          "full_name",
+          "department",
+          "region_id"
+        ],
+        "title": "EmployeeApplicationRequest"
+      },
+      "GoogleLoginRequest": {
+        "properties": {
+          "credential": {
+            "type": "string",
+            "maxLength": 8000,
+            "minLength": 20,
+            "title": "Credential"
+          },
+          "device_id": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Device Id",
+            "default": "unknown"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "credential"
+        ],
+        "title": "GoogleLoginRequest"
       },
       "HTTPValidationError": {
         "properties": {
@@ -4652,38 +4836,42 @@
         ],
         "title": "ObjectPatch"
       },
+      "PasswordChangeRequest": {
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Current Password"
+          },
+          "new_password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 8,
+            "title": "New Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "title": "PasswordChangeRequest"
+      },
       "PasswordLoginRequest": {
         "properties": {
-          "phone": {
+          "login": {
             "type": "string",
-            "title": "Phone"
-          },
-          "device_id": {
-            "type": "string",
-            "maxLength": 200,
-            "title": "Device Id",
-            "default": "unknown"
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Login"
           },
           "password": {
             "type": "string",
             "maxLength": 128,
             "minLength": 1,
             "title": "Password"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "phone",
-          "password"
-        ],
-        "title": "PasswordLoginRequest"
-      },
-      "PhoneRequest": {
-        "properties": {
-          "phone": {
-            "type": "string",
-            "title": "Phone"
           },
           "device_id": {
             "type": "string",
@@ -4692,11 +4880,13 @@
             "default": "unknown"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
-          "phone"
+          "login",
+          "password"
         ],
-        "title": "PhoneRequest"
+        "title": "PasswordLoginRequest"
       },
       "Position": {
         "properties": {
@@ -4786,117 +4976,6 @@
           "refresh_token"
         ],
         "title": "RefreshRequest"
-      },
-      "RegisterRequest": {
-        "properties": {
-          "phone": {
-            "type": "string",
-            "title": "Phone"
-          },
-          "device_id": {
-            "type": "string",
-            "maxLength": 200,
-            "title": "Device Id",
-            "default": "unknown"
-          },
-          "password": {
-            "type": "string",
-            "maxLength": 128,
-            "minLength": 8,
-            "title": "Password"
-          },
-          "full_name": {
-            "type": "string",
-            "maxLength": 200,
-            "minLength": 2,
-            "title": "Full Name"
-          },
-          "account_type": {
-            "type": "string",
-            "enum": [
-              "citizen",
-              "employee"
-            ],
-            "title": "Account Type",
-            "default": "citizen"
-          },
-          "organization_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Organization Id"
-          },
-          "organization_name": {
-            "type": "string",
-            "maxLength": 200,
-            "title": "Organization Name",
-            "default": ""
-          },
-          "department": {
-            "type": "string",
-            "maxLength": 200,
-            "title": "Department",
-            "default": ""
-          },
-          "region_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Region Id"
-          },
-          "district_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "District Id"
-          },
-          "verification_reference": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Verification Reference"
-          },
-          "requested_role": {
-            "type": "string",
-            "maxLength": 40,
-            "title": "Requested Role",
-            "default": "verified_employee"
-          },
-          "is_synthetic": {
-            "type": "boolean",
-            "title": "Is Synthetic",
-            "default": false
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "phone",
-          "password",
-          "full_name"
-        ],
-        "title": "RegisterRequest"
       },
       "ReportCreate": {
         "properties": {
@@ -5312,31 +5391,6 @@
         "additionalProperties": false,
         "type": "object",
         "title": "VerificationDecision"
-      },
-      "VerifyRequest": {
-        "properties": {
-          "challenge_id": {
-            "type": "string",
-            "title": "Challenge Id"
-          },
-          "code": {
-            "type": "string",
-            "pattern": "^\\d{6}$",
-            "title": "Code"
-          },
-          "device_id": {
-            "type": "string",
-            "maxLength": 200,
-            "title": "Device Id",
-            "default": "unknown"
-          }
-        },
-        "type": "object",
-        "required": [
-          "challenge_id",
-          "code"
-        ],
-        "title": "VerifyRequest"
       }
     },
     "securitySchemes": {

@@ -15,7 +15,9 @@ export interface ReportPayload {
   description: string;
   region_id: string;
   geometry: object | null;
-  contact_phone: string | null;
+  contact_information: string | null;
+  /** Reports queued by earlier versions. */
+  contact_phone?: string | null;
   reported_at: string;
 }
 

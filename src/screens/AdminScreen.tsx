@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ClipboardList,
   FileText,
+  KeyRound,
   Lock,
   LogOut,
   Plus,
@@ -19,16 +20,19 @@ import {
   changeEmployeeRole,
   loadAdminUsers,
   rejectEmployee,
+  resetEmployeePassword,
 } from '../data/adminUsersApi';
 import { useApp } from '../context/AppContext';
-import { AppRoute, REVIEW_LIFECYCLES } from '../types/gis';
+import { AppRoute, REVIEW_LIFECYCLES, UserAccountEntity, accountHandle } from '../types/gis';
 import { ReportTriage } from '../components/ReportTriage';
 import { reportNumber } from '../core/reports';
 import { ReviewActions } from '../components/ReviewActions';
 import { BrandLogo } from '../components/BrandLogo';
 import {
+  ConfirmDialog,
   EmptyPanel,
   ErrorPanel,
+  ModalSheet,
   SectionCard,
   StatusPill,
   SyntheticBadge,
@@ -72,6 +76,8 @@ export const AdminScreen: React.FC<{
   } = useApp();
   const locale = state.locale;
 
+  const [resetTarget, setResetTarget] = useState<UserAccountEntity | null>(null);
+  const [issuedPassword, setIssuedPassword] = useState<{ login: string; password: string } | null>(null);
   const [tab, setTab] = useState<AdminTab>('objects');
   const [subView, setSubView] = useState<AdminSubView>({ kind: 'dashboard' });
   const [users, setUsers] = useState<AdminUserEntry[]>([]);
@@ -121,6 +127,18 @@ export const AdminScreen: React.FC<{
       await decision;
       showMessage(L10n.text(locale, doneLabelKey));
       await loadUsers();
+    } catch (err) {
+      showMessage(apiErrorText(locale, err));
+    } finally {
+      setUsersBusy(false);
+    }
+  };
+
+  const resetPassword = async (account: UserAccountEntity) => {
+    setResetTarget(null);
+    setUsersBusy(true);
+    try {
+      setIssuedPassword(await resetEmployeePassword(adminSession, account.id));
     } catch (err) {
       showMessage(apiErrorText(locale, err));
     } finally {
@@ -437,10 +455,10 @@ export const AdminScreen: React.FC<{
                               <span className="font-display text-sm font-extrabold text-[var(--ink)]">
                                 {acc.fullName}
                               </span>
-                              <span className="text-xs font-mono text-[var(--ink-muted)]">{acc.phone}</span>
+                              <span className="text-xs font-mono text-[var(--ink-muted)]">{accountHandle(acc)}</span>
                             </div>
                             <p className="text-xs text-[var(--ink-muted)]">
-                              {[acc.role, application?.organizationName, acc.department]
+                              {[acc.role, application?.organizationName, acc.department, acc.phone]
                                 .filter(Boolean)
                                 .join(' · ')}
                             </p>
@@ -451,6 +469,19 @@ export const AdminScreen: React.FC<{
                               {acc.isSynthetic && <SyntheticBadge locale={locale} />}
                             </div>
                           </div>
+
+                          {acc.login && acc.id !== state.account?.id && (
+                            <button
+                              type="button"
+                              disabled={usersBusy}
+                              onClick={() => setResetTarget(acc)}
+                              data-testid={`admin_password_${acc.login}`}
+                              className="self-start sm:self-center sm:ml-auto px-3 py-2 rounded-xl border border-[var(--outline)] text-[var(--ink)] text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+                            >
+                              <KeyRound className="w-3.5 h-3.5" />
+                              <span>{L10n.text(locale, 'newPassword')}</span>
+                            </button>
+                          )}
 
                           {(application || canChangeRole) && (
                             <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -478,7 +509,7 @@ export const AdminScreen: React.FC<{
                                     }
                                     placeholder={L10n.text(locale, 'adminDecisionNote')}
                                     aria-label={L10n.text(locale, 'adminDecisionNote')}
-                                    data-testid={`admin_note_${acc.phone}`}
+                                    data-testid={`admin_note_${acc.login}`}
                                     className="h-9 w-56 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-2.5 text-xs text-[var(--ink)]"
                                   />
                                   <button
@@ -490,7 +521,7 @@ export const AdminScreen: React.FC<{
                                         'verified'
                                       )
                                     }
-                                    data-testid={`admin_approve_${acc.phone}`}
+                                    data-testid={`admin_approve_${acc.login}`}
                                     className="px-3 py-2 rounded-xl bg-[#4CAF50] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
                                   >
                                     {L10n.text(locale, 'adminApproveEmployee')}
@@ -504,7 +535,7 @@ export const AdminScreen: React.FC<{
                                         'rejected'
                                       )
                                     }
-                                    data-testid={`admin_reject_${acc.phone}`}
+                                    data-testid={`admin_reject_${acc.login}`}
                                     className="px-3 py-2 rounded-xl bg-[var(--error)] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
                                   >
                                     {L10n.text(locale, 'adminRejectEmployee')}
@@ -521,7 +552,7 @@ export const AdminScreen: React.FC<{
                                         'adminRoleChangedMsg'
                                       )
                                     }
-                                    data-testid={`admin_role_${acc.phone}`}
+                                    data-testid={`admin_role_${acc.login}`}
                                     className="px-3 py-2 rounded-xl border border-[var(--outline)] text-[var(--ink)] text-xs font-bold cursor-pointer disabled:opacity-50"
                                   >
                                     {L10n.text(locale, 'adminChangeRole')}
@@ -629,6 +660,39 @@ export const AdminScreen: React.FC<{
           );
         })}
       </nav>
+
+      <ConfirmDialog
+        open={resetTarget !== null}
+        title={`${L10n.text(locale, 'newPassword')} · ${resetTarget?.fullName ?? ''}`}
+        body={L10n.text(locale, 'resetPasswordConfirm')}
+        locale={locale}
+        onConfirm={() => {
+          if (resetTarget) void resetPassword(resetTarget);
+        }}
+        onDismiss={() => setResetTarget(null)}
+      />
+
+      <ModalSheet
+        open={issuedPassword !== null}
+        onClose={() => setIssuedPassword(null)}
+        title={L10n.text(locale, 'newPassword')}
+        maxWidthClass="max-w-md"
+      >
+        {issuedPassword && (
+          <div className="space-y-3">
+            <div className="rounded-xl bg-[var(--surface-elevated)] border border-[var(--outline)]/50 px-3.5 py-3 space-y-1">
+              <p className="text-xs font-mono text-[var(--ink-muted)]">{issuedPassword.login}</p>
+              <p
+                data-testid="admin_issued_password"
+                className="font-mono text-lg font-bold select-all text-[var(--ink)]"
+              >
+                {issuedPassword.password}
+              </p>
+            </div>
+            <p className="text-xs text-[var(--ink-muted)]">{L10n.text(locale, 'issuedPasswordHint')}</p>
+          </div>
+        )}
+      </ModalSheet>
     </div>
   );
 };

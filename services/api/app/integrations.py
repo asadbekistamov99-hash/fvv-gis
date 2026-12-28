@@ -1,69 +1,32 @@
 """Connected providers. Development authentication never calls these functions."""
 
-from datetime import datetime, timedelta, timezone
 from functools import lru_cache
-from threading import Lock
 
 import httpx
-from fastapi import HTTPException
 
 from app.core.config import settings
 
-_sms_lock = Lock()
-_sms_token: str | None = None
-_sms_token_until = datetime.min.replace(tzinfo=timezone.utc)
+
+class GoogleUnavailable(Exception):
+    """Google's signing keys could not be fetched."""
 
 
-def _eskiz_token(*, force: bool = False) -> str:
-    global _sms_token, _sms_token_until
-    with _sms_lock:
-        now = datetime.now(timezone.utc)
-        if not force and _sms_token and now < _sms_token_until:
-            return _sms_token
-        response = httpx.post(
-            f"{settings.eskiz_base_url.rstrip('/')}/auth/login",
-            data={"email": settings.eskiz_email, "password": settings.eskiz_password},
-            timeout=15,
-        )
-        response.raise_for_status()
-        _sms_token = response.json()["data"]["token"]
-        # Refresh conservatively rather than trusting a provider's undocumented expiry.
-        _sms_token_until = now + timedelta(minutes=30)
-        return _sms_token
+def verify_google_credential(credential: str) -> dict:
+    """Return the claims of an ID token that Google issued to this application, or raise ValueError."""
+    from google.auth.exceptions import GoogleAuthError, TransportError
+    from google.auth.transport.requests import Request
+    from google.oauth2 import id_token
 
-
-def send_otp_sms(phone: str, code: str) -> None:
-    """Send only the phone number and OTP text to the configured SMS provider."""
-    if (
-        settings.sms_provider != "eskiz"
-        or not settings.live_intake_enabled
-        or not settings.live_policy_ready
-        or not settings.eskiz_email
-        or not settings.eskiz_password
-    ):
-        raise HTTPException(503, "SMS xizmati va operator siyosati sozlanmagan")
+    fetch = Request()
     try:
-        token = _eskiz_token()
-        for attempt in range(2):
-            response = httpx.post(
-                f"{settings.eskiz_base_url.rstrip('/')}/message/sms/send",
-                headers={"Authorization": f"Bearer {token}"},
-                data={
-                    "mobile_phone": phone.lstrip("+"),
-                    "message": f"FVV GIS tasdiqlash kodi: {code}. Kodni hech kimga bermang.",
-                    "from": settings.eskiz_sender,
-                },
-                timeout=15,
-            )
-            if response.status_code == 401 and attempt == 0:
-                token = _eskiz_token(force=True)
-                continue
-            response.raise_for_status()
-            return
-    except (httpx.HTTPError, KeyError, TypeError, ValueError):
-        # Never relay provider bodies, which can contain phone numbers or credentials.
-        raise HTTPException(503, "SMS yuborilmadi. Keyinroq qayta urinib ko‘ring") from None
-    raise HTTPException(503, "SMS xizmati vaqtincha mavjud emas")
+        return id_token.verify_oauth2_token(
+            credential, lambda *args, **kwargs: fetch(*args, **{**kwargs, "timeout": 10}),
+            settings.google_client_id, clock_skew_in_seconds=10,
+        )
+    except TransportError:
+        raise GoogleUnavailable from None
+    except GoogleAuthError as problem:
+        raise ValueError(str(problem)) from None
 
 
 @lru_cache(maxsize=1)

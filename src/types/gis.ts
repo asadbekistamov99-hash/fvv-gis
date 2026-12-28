@@ -54,7 +54,11 @@ export interface CategoryEntity {
 
 export interface UserAccountEntity {
   id: string;
-  phone: string;
+  /** Employees and administrators sign in with it; citizens use Google and have none. */
+  login: string | null;
+  email: string | null;
+  /** A contact number the employee gave; nobody has verified it. */
+  phone: string | null;
   fullName: string;
   role: string;
   employeeStatus: string | null;
@@ -65,6 +69,11 @@ export interface UserAccountEntity {
   verificationReference?: string | null;
   policyEpoch: number;
   isSynthetic: boolean;
+}
+
+/** What tells two people with the same name apart. */
+export function accountHandle(account: UserAccountEntity): string {
+  return account.login ?? account.email ?? '';
 }
 
 export const EMPLOYEE_ROLES = new Set([
@@ -350,13 +359,6 @@ export function getClusterWorstStatus(items: GisRegistryItem[]): string {
     if (items.some((it) => it.operationalStatus === st)) return st;
   }
   return items[0]?.operationalStatus ?? 'unknown';
-}
-
-export interface OtpChallenge {
-  challengeId: string;
-  phone: string;
-  /** Sent back only by a development server; otherwise the code arrives by SMS. */
-  devOtp: string | null;
 }
 
 export type BaseMapType = 'standard' | 'satellite' | 'terrain';

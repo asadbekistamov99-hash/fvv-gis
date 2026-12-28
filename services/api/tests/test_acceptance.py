@@ -110,10 +110,10 @@ def test_client_synthetic_flag_cannot_bypass_live_intake_policy(monkeypatch, env
     monkeypatch.setattr(settings, "app_env", environment)
     monkeypatch.setattr(settings, "live_intake_enabled", False)
     monkeypatch.setattr(settings, "retention_policy_approved", False)
-    for gate in (intake_allowed, live_gate):
+    for gate, status in ((intake_allowed, 403), (live_gate, 503)):
         with pytest.raises(HTTPException) as error:
             gate(True)
-        assert error.value.status_code == 503
+        assert error.value.status_code == status
 
 
 def _organization(db):
@@ -127,19 +127,17 @@ def _organization(db):
 
 def _actor(db, *, role="verified_employee", organization=None, region="UZ-TK", sensitivity="confidential"):
     from app.api.auth import issue_session
-    from app.db.base import utcnow
     from app.models import RoleAssignment, User, UserProfile
 
     organization = organization or _organization(db)
     user = User(
-        phone=f"+99890{int(uuid4().hex[:10], 16) % 10_000_000:07d}",
+        login=f"qa-{uuid4().hex}",
         full_name=f"SYNTHETIC QA {role}",
         role=role,
         employee_status="pending_verification" if role == "pending_employee" else "none" if role == "citizen" else "verified",
         organization_id=organization.id,
         region_id=region,
         is_synthetic=True,
-        phone_verified_at=utcnow(),
     )
     db.add(user)
     db.flush()
@@ -148,8 +146,8 @@ def _actor(db, *, role="verified_employee", organization=None, region="UZ-TK", s
         db.add(RoleAssignment(user_id=user.id, role_id=role, region_id=region,
                               organization_id=organization.id, max_sensitivity=sensitivity))
     db.flush()
-    # Exercise the real signed-token/session validation path without sending OTPs
-    # for fixture identities. OTP/MFA flows have their own endpoint tests.
+    # Exercise the real signed-token/session validation path without signing in
+    # as fixture identities. Password, Google and MFA flows have their own endpoint tests.
     tokens = issue_session(db, user, device_id=f"qa-{uuid4().hex}", mfa_verified=True)
     db.commit()
     return user, {"Authorization": f"Bearer {tokens['access_token']}"}

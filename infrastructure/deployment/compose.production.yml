@@ -5,7 +5,6 @@ services:
     ports: !reset []
     environment:
       APP_ENV: production
-      DEV_OTP_ENABLED: 'false'
       FIREBASE_CREDENTIALS_PATH: ${FIREBASE_CREDENTIALS_FILE:+/run/secrets/firebase.json}
     volumes:
       - ${FIREBASE_CREDENTIALS_FILE:-/dev/null}:/run/secrets/firebase.json:ro
@@ -15,14 +14,12 @@ services:
   worker:
     environment:
       APP_ENV: production
-      DEV_OTP_ENABLED: 'false'
       FIREBASE_CREDENTIALS_PATH: ${FIREBASE_CREDENTIALS_FILE:+/run/secrets/firebase.json}
     volumes:
       - ${FIREBASE_CREDENTIALS_FILE:-/dev/null}:/run/secrets/firebase.json:ro
   maintenance:
     environment:
       APP_ENV: production
-      DEV_OTP_ENABLED: 'false'
   martin:
     ports: !reset []
   gateway:

@@ -49,7 +49,12 @@ class Organization(IdentityMixin, TimestampMixin, Base):
 
 class User(IdentityMixin, TimestampMixin, Base):
     __tablename__ = "users"
-    phone: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    # Employees and administrators sign in with a login and password, citizens with Google.
+    login: Mapped[str | None] = mapped_column(String(80), unique=True, index=True, nullable=True)
+    google_sub: Mapped[str | None] = mapped_column(String(255), unique=True, index=True, nullable=True)
+    email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    # A contact detail the user typed in; nobody has verified it.
+    phone: Mapped[str | None] = mapped_column(String(80), nullable=True)
     full_name: Mapped[str] = mapped_column(String(200), default="")
     role: Mapped[str] = mapped_column(String(40), default="citizen", index=True)
     employee_status: Mapped[str] = mapped_column(String(40), default="none")
@@ -58,7 +63,6 @@ class User(IdentityMixin, TimestampMixin, Base):
     district_id: Mapped[str | None] = mapped_column(ForeignKey("districts.id"), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
-    phone_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     policy_epoch: Mapped[int] = mapped_column(Integer, default=1)
     mfa_secret: Mapped[str | None] = mapped_column(Text, nullable=True)
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -123,16 +127,12 @@ class EmployeeVerification(IdentityMixin, TimestampMixin, Base):
     review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
-class OTPChallenge(IdentityMixin, Base):
-    __tablename__ = "otp_challenges"
-    phone: Mapped[str] = mapped_column(String(20), index=True)
-    purpose: Mapped[str] = mapped_column(String(20))
-    code_hash: Mapped[str] = mapped_column(String(64))
-    registration_data: Mapped[dict] = mapped_column(JSONType, default=dict)
+class MFAChallenge(IdentityMixin, Base):
+    """A correct password still waiting for the authenticator code."""
+    __tablename__ = "mfa_challenges"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class AuthSession(IdentityMixin, Base):

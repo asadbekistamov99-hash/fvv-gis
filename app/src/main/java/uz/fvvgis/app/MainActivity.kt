@@ -9,7 +9,9 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.view.ViewGroup
+import android.webkit.JavascriptInterface
 import android.webkit.GeolocationPermissions
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -25,7 +27,17 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.credentials.CredentialManager
+import androidx.credentials.CredentialManagerCallback
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.GetCredentialResponse
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
 import androidx.webkit.WebViewAssetLoader
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
 
@@ -133,6 +145,9 @@ class MainActivity : ComponentActivity() {
             loadWithOverviewMode = true
         }
 
+        // Only the app's own page runs here: every other address opens in the browser.
+        view.addJavascriptInterface(GoogleSignInBridge(), "FvvAndroid")
+
         view.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
                 v: WebView?,
@@ -227,6 +242,48 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** Google refuses to show its sign-in page inside a WebView, so the phone's own dialog is used. */
+    private inner class GoogleSignInBridge {
+        @JavascriptInterface
+        fun signInWithGoogle(clientId: String) {
+            runOnUiThread { requestGoogleCredential(clientId) }
+        }
+    }
+
+    private fun requestGoogleCredential(clientId: String) {
+        val request = GetCredentialRequest.Builder()
+            .addCredentialOption(GetSignInWithGoogleOption.Builder(clientId).build())
+            .build()
+        CredentialManager.create(this).getCredentialAsync(
+            this,
+            request,
+            CancellationSignal(),
+            ContextCompat.getMainExecutor(this),
+            object : CredentialManagerCallback<GetCredentialResponse, GetCredentialException> {
+                override fun onResult(result: GetCredentialResponse) {
+                    val credential = result.credential
+                    val isGoogle = credential is CustomCredential &&
+                        credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                    if (isGoogle) {
+                        answerGoogleSignIn(GoogleIdTokenCredential.createFrom(credential.data).idToken, false)
+                    } else {
+                        answerGoogleSignIn(null, true)
+                    }
+                }
+
+                override fun onError(e: GetCredentialException) {
+                    answerGoogleSignIn(null, e !is GetCredentialCancellationException)
+                }
+            }
+        )
+    }
+
+    private fun answerGoogleSignIn(idToken: String?, failed: Boolean) {
+        if (isDestroyed) return
+        val token = idToken?.let { JSONObject.quote(it) } ?: "null"
+        webView.evaluateJavascript("window.fvvGoogleResult && window.fvvGoogleResult($token, $failed)", null)
     }
 
     override fun onDestroy() {

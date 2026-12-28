@@ -8,6 +8,7 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.policy import ROLE_PERMISSIONS
+from app.core.security import hash_password
 from app.db.base import utcnow
 from app.models import AuditLog, CategorySchemaVersion, District, HydrantMeasurement, HydrantSpec, InfrastructureCategory, InfrastructureObject, ObjectGeometry, ObjectRevision, Organization, Permission, PublicObject, Region, Role, RoleAssignment, RolePermission, SyncCounter, TechnicalPassport, User, UserProfile
 
@@ -105,6 +106,10 @@ def seed_catalog(db):
     db.flush()
 
 
+# Published on purpose: these accounts exist only on development servers.
+DEMO_PASSWORD = "Demo2026x"
+
+
 def seed_demo(db):
     if not settings.is_development:
         raise RuntimeError("Synthetic demo seeding is limited to development/test")
@@ -118,25 +123,29 @@ def seed_demo(db):
         if not db.get(District, district_id):
             db.add(District(id=district_id, region_id=code, name_uz="SINTETIK DEMO tumani", is_synthetic=True))
     db.flush()
-    accounts = [("+998900000001", "Demo fuqaro", "citizen"),
-                ("+998900000011", "Demo xodim A", "verified_employee"),
-                ("+998900000012", "Demo xodim B", "verified_employee"),
-                ("+998900000013", "Demo xodim C", "verified_employee"),
-                ("+998900000021", "Demo ma’lumot tekshiruvchisi", "data_reviewer"),
-                ("+998900000031", "Demo hudud rahbari", "regional_supervisor"),
-                ("+998900000099", "Demo administrator", "system_administrator")]
+    # The numbers only keep the identifiers of accounts seeded by earlier versions.
+    accounts = [("+998900000001", "fuqaro", "Demo fuqaro", "citizen"),
+                ("+998900000011", "xodim-a", "Demo xodim A", "verified_employee"),
+                ("+998900000012", "xodim-b", "Demo xodim B", "verified_employee"),
+                ("+998900000013", "xodim-c", "Demo xodim C", "verified_employee"),
+                ("+998900000021", "tekshiruvchi", "Demo ma’lumot tekshiruvchisi", "data_reviewer"),
+                ("+998900000031", "rahbar", "Demo hudud rahbari", "regional_supervisor"),
+                ("+998900000099", "administrator", "Demo administrator", "system_administrator")]
     users = []
-    for phone, name, role in accounts:
-        uid = stable_id(phone)
+    for number, login, name, role in accounts:
+        uid = stable_id(number)
         user = db.get(User, uid)
         if not user:
-            user = User(id=uid, phone=phone, full_name=name, role=role, employee_status="none" if role == "citizen" else "verified",
-                         organization_id=org_id, is_synthetic=True, phone_verified_at=utcnow())
+            user = User(id=uid, full_name=name, role=role, employee_status="none" if role == "citizen" else "verified",
+                         organization_id=org_id, is_synthetic=True)
             db.add(user)
             db.flush()
             db.add(UserProfile(user_id=uid))
             if role != "citizen":
                 db.add(RoleAssignment(user_id=uid, role_id=role, organization_id=org_id, max_sensitivity="confidential"))
+        user.login, user.phone = login, None
+        if not user.password_hash:
+            user.password_hash = hash_password(DEMO_PASSWORD)
         users.append(user)
     db.flush()
     statuses = ["working", "faulty", "under_maintenance", "temporarily_unavailable", "not_inspected", "unknown"]
@@ -197,4 +206,4 @@ def seed_demo(db):
     db.add(AuditLog(actor_id=users[-1].id, action="demo.seeded", target_type="system",
                     details={"source": "synthetic_demo", "record_limit": 30}))
     db.commit()
-    return {"objects": 30, "regions": 14, "categories": 16, "accounts": [{"phone": p, "role": r} for p, _, r in accounts]}
+    return {"objects": 30, "regions": 14, "categories": 16, "accounts": [{"login": login, "role": role} for _, login, _, role in accounts]}

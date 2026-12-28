@@ -49,7 +49,7 @@ app.add_middleware(
 async def rate_limited(request: Request) -> bool:
     if settings.app_env == "test" or not request.url.path.startswith("/api/"):
         return False
-    category = "auth" if request.url.path.startswith(("/api/v1/auth/login", "/api/v1/auth/register")) else "api"
+    category = "auth" if request.url.path.startswith(("/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/auth/google")) else "api"
     limit = 15 if category == "auth" else 600
     key = f"{request.client.host if request.client else 'unknown'}:{category}"
     if not settings.is_development:

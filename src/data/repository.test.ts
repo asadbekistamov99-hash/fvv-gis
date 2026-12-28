@@ -21,8 +21,8 @@ import { applyPassportFields } from '../core/passportFields';
 // localStorage is absent in Node, so this yields the untouched demo seed.
 const seed = (): StoreSnapshot => loadStore();
 
-function accountByPhone(store: StoreSnapshot, phone: string): UserAccountEntity {
-  const account = store.accounts.find((a) => a.phone === phone);
+function accountByLogin(store: StoreSnapshot, login: string): UserAccountEntity {
+  const account = store.accounts.find((a) => a.login === login);
   assert.ok(account);
   return account;
 }
@@ -73,7 +73,7 @@ function edit(
       accuracyM: null,
       attachments,
     },
-    accountByPhone(store, '+998900000011')
+    accountByLogin(store, 'xodim-a')
   );
   assert.ok(result);
   return result;
@@ -106,9 +106,9 @@ const serverReport: CitizenReportEntity = {
   updatedAt: '2026-12-28T10:00:00Z',
 };
 
-test('records of a local account follow its phone number to the server account', () => {
+test('records of a local test account follow its login to the server account', () => {
   const store = seed();
-  const local = accountByPhone(store, '+998900000001');
+  const local = accountByLogin(store, 'fuqaro');
   const server = { ...local, id: 'server-id' };
   const queued = Repository.queueReport(store, reportParams, local).next;
 
@@ -116,7 +116,7 @@ test('records of a local account follow its phone number to the server account',
   assert.equal(adopted.syncQueue[0].ownerId, server.id);
   assert.equal(Repository.adoptLocalRecords(adopted, server), adopted);
 
-  const stranger = { ...server, id: 'other', phone: '+998901112233' };
+  const stranger = { ...server, id: 'other', login: 'boshqa' };
   const other = Repository.adoptLocalRecords(adopted, stranger);
   assert.equal(nextQueuedReport(other.syncQueue, stranger, NONE), null);
   assert.deepEqual(queuedReports(other.syncQueue, stranger), []);
@@ -124,7 +124,7 @@ test('records of a local account follow its phone number to the server account',
 
 test('a sent report keeps its place in the queue until its photos are uploaded', () => {
   const store = { ...seed(), personalOwnerId: 'acc-citizen-1' };
-  const author = accountByPhone(store, '+998900000001');
+  const author = accountByLogin(store, 'fuqaro');
   const { next, operation } = Repository.queueReport(store, reportParams, author);
   assert.deepEqual(queuedReports(next.syncQueue, author).map((r) => r.status), ['queued_offline']);
 
@@ -144,7 +144,7 @@ test('a sent report keeps its place in the queue until its photos are uploaded',
 
 test('a discarded report takes its photos with it', () => {
   const store = seed();
-  const { next, operation } = Repository.queueReport(store, reportParams, accountByPhone(store, '+998900000001'));
+  const { next, operation } = Repository.queueReport(store, reportParams, accountByLogin(store, 'fuqaro'));
   const discarded = Repository.discardEdit(next, operation.operationId);
   assert.deepEqual([discarded.syncQueue.length, discarded.attachments.length], [0, 0]);
 });
@@ -198,8 +198,8 @@ test('only an open emergency report with a place is shown on the map', () => {
 
 test('notifications reach only their audience', () => {
   const store = seed();
-  const citizen = accountByPhone(store, '+998900000001');
-  const employee = accountByPhone(store, '+998900000011');
+  const citizen = accountByLogin(store, 'fuqaro');
+  const employee = accountByLogin(store, 'xodim-a');
   const base = { id: 'n', title: '', body: '', readAt: null, createdAt: '' };
   const personal = { ...base, userId: employee.id, kind: 'route_approved' };
   const staff = { ...base, userId: null, kind: 'object_submitted' };
@@ -238,7 +238,7 @@ test('a save follows an edit whose answer was lost instead of replacing it', () 
   const id = first.operation.objectId;
   const attempted = Repository.markEditAttempted(first.next, first.operation.operationId);
   const second = edit(attempted, 'second', id);
-  const account = accountByPhone(second.next, '+998900000011');
+  const account = accountByLogin(second.next, 'xodim-a');
   assert.equal(second.next.syncQueue.length, 2);
   assert.equal(
     nextQueuedEdit(second.next.syncQueue, account, NONE)?.operationId,
@@ -280,7 +280,7 @@ test('a version conflict shows the server copy until the user keeps or discards 
 
 test('an edit is sent only by its author', () => {
   const { next } = edit(seed(), 'mine');
-  const colleague = accountByPhone(next, '+998900000012');
+  const colleague = accountByLogin(next, 'xodim-b');
   assert.equal(nextQueuedEdit(next.syncQueue, colleague, NONE), null);
 });
 
@@ -331,7 +331,7 @@ const inspectionOf = (objectId: string) => ({
 });
 
 test('files and inspections of a new object wait until the server has it', () => {
-  const author = accountByPhone(seed(), '+998900000011');
+  const author = accountByLogin(seed(), 'xodim-a');
   const photo = [{ filename: 'a.jpg', uriString: 'data:' }];
   const created = edit(seed(), 'new', null, [], 'UZ-TK', photo);
   const localId = created.operation.objectId ?? '';
@@ -359,7 +359,7 @@ test('files and inspections of a new object wait until the server has it', () =>
 });
 
 test('a refused inspection leaves the object and its other edits alone', () => {
-  const author = accountByPhone(seed(), '+998900000011');
+  const author = accountByLogin(seed(), 'xodim-a');
   const photo = [{ filename: 'a.jpg', uriString: 'data:' }];
   const edited = edit(seed(), 'edited', serverObject.id, [serverObject], 'UZ-TK', photo).next;
   const { next, operation } = Repository.queueInspection(edited, inspectionOf(serverObject.id), author);
@@ -369,7 +369,7 @@ test('a refused inspection leaves the object and its other edits alone', () => {
   ]);
   const discarded = Repository.discardEdit(refused, operation.operationId);
   assert.deepEqual([discarded.syncQueue.length, discarded.attachments.length], [2, 1]);
-  const citizen = accountByPhone(seed(), '+998900000001');
+  const citizen = accountByLogin(seed(), 'fuqaro');
   assert.deepEqual(queuedInspections(next.syncQueue, serverObject.id, citizen), []);
 });
 

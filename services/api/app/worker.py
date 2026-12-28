@@ -16,7 +16,7 @@ from sqlalchemy import delete, select
 from app.core.config import settings
 from app.db.session import SessionLocal
 from app.integrations import send_push_message
-from app.models import CitizenReport, DeviceRegistration, Notification, ObjectAttachment, OTPChallenge, RetentionDeletion, UserProfile
+from app.models import CitizenReport, DeviceRegistration, MFAChallenge, Notification, ObjectAttachment, RetentionDeletion, UserProfile
 from app.services.storage import delete_private, scan_attachment
 
 
@@ -197,9 +197,9 @@ def scan_pending_attachments() -> int:
 
 
 def expire_auth_challenges() -> int:
-    """OTP challenge data has no purpose after its configured authentication expiry."""
+    """Sign-ins that were never finished with an authenticator code."""
     with SessionLocal() as db:
-        result = db.execute(delete(OTPChallenge).where(OTPChallenge.expires_at <= datetime.now(timezone.utc)))
+        result = db.execute(delete(MFAChallenge).where(MFAChallenge.expires_at <= datetime.now(timezone.utc)))
         db.commit()
         return result.rowcount
 

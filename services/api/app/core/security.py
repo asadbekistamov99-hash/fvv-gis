@@ -25,9 +25,17 @@ def hash_password(password: str) -> str:
                      base64.b64encode(salt).decode(), base64.b64encode(digest).decode()])
 
 
+def temporary_password() -> str:
+    """A password an administrator can read out; the letters and digits are hard to confuse."""
+    letters, digits = "abcdefghjkmnpqrstuvwxyz", "23456789"
+    groups = ["".join(secrets.choice(letters) for _ in range(4)), "".join(secrets.choice(digits) for _ in range(4)),
+              "".join(secrets.choice(letters) for _ in range(4))]
+    return "-".join(groups)
+
+
 def verify_password(password: str, stored: str | None) -> bool:
     if not stored:
-        # Spend comparable time for unknown phones so responses do not reveal which accounts exist.
+        # Spend comparable time for unknown logins so responses do not reveal which accounts exist.
         hashlib.scrypt(password.encode(), salt=b"0" * 16, n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P, dklen=32)
         return False
     try:

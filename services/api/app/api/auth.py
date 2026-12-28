@@ -1,12 +1,10 @@
 from datetime import timedelta
-import hmac
-import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import jwt
 import pyotp
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -14,10 +12,13 @@ from app.core.policy import ADMIN_ROLES, effective_roles
 from app.core.security import decode_token, decrypt_secret, encode_token, encrypt_secret, hash_password, hash_secret, random_token, token_hash, verify_password
 from app.db.base import new_id, utcnow
 from app.db.session import get_db
-from app.models import AuditLog, AuthSession, DeviceRegistration, District, EmployeeVerification, Notification, OTPChallenge, Organization, RefreshToken, Region, RolePermission, User, UserProfile
-from app.schemas.auth import MFAEnrollRequest, MFAVerifyRequest, PasswordLoginRequest, PhoneRequest, ProfileUpdate, RefreshRequest, RegisterRequest, VerifyRequest
+from app.models import AuditLog, AuthSession, DeviceRegistration, District, EmployeeVerification, MFAChallenge, Notification, Organization, RefreshToken, Region, RolePermission, User, UserProfile
+from app.schemas.auth import EmployeeApplicationRequest, GoogleLoginRequest, MFAEnrollRequest, MFAVerifyRequest, PasswordChangeRequest, PasswordLoginRequest, ProfileUpdate, RefreshRequest
 
 router = APIRouter(tags=["Authentication"])
+MFA_MAX_ATTEMPTS = 5
+MAX_FAILURES = 10
+FAILURE_WINDOW = timedelta(minutes=15)
 bearer = HTTPBearer(auto_error=False)
 
 
@@ -34,7 +35,8 @@ def serialize_user(db: Session, user: User) -> dict:
     profile = db.get(UserProfile, user.id)
     roles = effective_roles(db, user)
     permissions = sorted(set(db.scalars(select(RolePermission.permission_id).where(RolePermission.role_id.in_(roles)))))
-    return {"id": user.id, "phone": user.phone, "full_name": user.full_name, "role": user.role,
+    return {"id": user.id, "login": user.login, "email": user.email, "phone": user.phone,
+            "has_password": user.password_hash is not None, "full_name": user.full_name, "role": user.role,
             "roles": sorted(roles), "permissions": permissions, "employee_status": user.employee_status,
             "organization_id": user.organization_id, "region_id": user.region_id, "district_id": user.district_id,
             "is_active": user.is_active, "is_synthetic": user.is_synthetic, "policy_epoch": user.policy_epoch,
@@ -44,90 +46,134 @@ def serialize_user(db: Session, user: User) -> dict:
 
 
 def intake_allowed(is_synthetic: bool):
-    if is_synthetic and settings.is_development and settings.allow_synthetic_registration:
-        return
+    if is_synthetic:
+        if settings.is_development and settings.allow_synthetic_registration:
+            return
+        # Test accounts have published passwords.
+        raise error(403, "synthetic_account", "Sinov hisoblari bu serverda ishlamaydi")
     if not (settings.live_intake_enabled and settings.live_policy_ready):
         raise error(503, "live_intake_disabled", "Haqiqiy ma’lumot qabul qilish operator siyosati tasdiqlanguncha yopiq")
 
 
-def create_challenge(db: Session, phone: str, purpose: str, data: dict | None = None):
-    now = utcnow()
-    recent = db.scalar(select(OTPChallenge).where(OTPChallenge.phone == phone).order_by(OTPChallenge.created_at.desc()).limit(1))
-    if recent and (now - recent.created_at).total_seconds() < settings.otp_resend_seconds:
-        raise error(429, "otp_rate_limited", "Yangi kod so‘rashdan oldin biroz kuting")
-    code = f"{secrets.randbelow(1_000_000):06d}"
-    challenge = OTPChallenge(id=new_id(), phone=phone, purpose=purpose, code_hash="", registration_data=data or {},
-                             expires_at=now + timedelta(seconds=settings.otp_ttl_seconds))
-    challenge.code_hash = hash_secret(f"{challenge.id}:{code}")
-    db.add(challenge)
-    db.flush()
-    development_delivery = settings.is_development and settings.dev_otp_enabled and settings.sms_provider == "development"
-    if development_delivery:
-        response = {"challenge_id": challenge.id, "expires_in": settings.otp_ttl_seconds, "dev_otp": code,
-                    "delivery": "development_only"}
+def live_intake_open() -> bool:
+    return settings.live_intake_enabled and settings.live_policy_ready
+
+
+@router.post("/auth/google")
+def login_with_google(payload: GoogleLoginRequest, db: Session = Depends(get_db)):
+    """Citizens sign in with Google; the account is created the first time."""
+    from app.integrations import GoogleUnavailable, verify_google_credential
+
+    if not settings.google_client_id:
+        raise error(503, "google_not_configured", "Google orqali kirish sozlanmagan")
+    try:
+        claims = verify_google_credential(payload.credential)
+    except GoogleUnavailable:
+        raise error(503, "google_unavailable", "Google xizmati javob bermadi. Keyinroq qayta urinib ko‘ring") from None
+    except ValueError:
+        raise error(401, "invalid_google_credential", "Google orqali kirish tasdiqlanmadi. Qayta urinib ko‘ring") from None
+    email = claims.get("email")
+    if not email or not claims.get("email_verified"):
+        raise error(403, "google_email_unverified", "Google hisobingizdagi email tasdiqlanmagan")
+    user = db.scalar(select(User).where(User.google_sub == claims["sub"]))
+    if user is None:
+        # Before live intake opens, only a development server accepts anyone, and as test data.
+        synthetic = settings.is_development and not live_intake_open()
+        intake_allowed(synthetic)
+        name = (claims.get("name") or "").strip()
+        user = User(google_sub=claims["sub"], email=email, full_name=(name if len(name) >= 2 else email)[:200],
+                    role="citizen", employee_status="none", is_synthetic=synthetic)
+        db.add(user)
+        db.flush()
+        db.add(UserProfile(user_id=user.id))
+        audit(db, "auth.citizen_registered", user.id)
     else:
-        if settings.sms_provider != "eskiz":
-            db.rollback()
-            raise error(503, "sms_unavailable", "SMS xizmati sozlanmagan")
-        from app.integrations import send_otp_sms
-        try:
-            send_otp_sms(phone, code)
-        except Exception:
-            db.rollback()
-            raise error(503, "sms_unavailable", "Tasdiqlash kodini yuborib bo‘lmadi") from None
-        response = {"challenge_id": challenge.id, "expires_in": settings.otp_ttl_seconds, "delivery": "sms"}
-    audit(db, "auth.otp_requested", details={"purpose": purpose})
+        if not user.is_active or user.deleted_at:
+            raise error(401, "invalid_account", "Hisob mavjud emas yoki kirish to‘xtatilgan")
+        intake_allowed(user.is_synthetic)
+        user.email = email
+    if user.role != "citizen" or user.mfa_enabled:
+        raise error(403, "password_required", "Bu hisobga login va parol bilan kiriladi")
+    result = issue_session(db, user, payload.device_id)
+    audit(db, "auth.login_google", user.id)
     db.commit()
-    return response
+    return result
 
 
-@router.post("/auth/register", status_code=202)
-def register(payload: RegisterRequest, db: Session = Depends(get_db)):
+@router.post("/auth/register", status_code=201)
+def apply_as_employee(payload: EmployeeApplicationRequest, db: Session = Depends(get_db)):
+    """An employee chooses a login and password; internal data opens only after an administrator approves."""
     intake_allowed(payload.is_synthetic)
-    if db.scalar(select(User.id).where(User.phone == payload.phone)):
-        raise error(409, "phone_registered", "Bu raqam ro‘yxatdan o‘tgan")
-    if payload.account_type == "employee":
-        if not payload.region_id or not db.get(Region, payload.region_id) or not payload.department.strip():
-            raise error(422, "employee_details_required", "Hudud va bo‘limni to‘ldiring")
-        if not payload.organization_id and not payload.organization_name.strip():
-            raise error(422, "organization_required", "Tashkilotni kiriting")
-        if payload.organization_id and not db.get(Organization, payload.organization_id):
-            raise error(422, "invalid_organization", "Tashkilot topilmadi")
-        if payload.district_id:
-            district = db.get(District, payload.district_id)
-            if not district or district.region_id != payload.region_id:
-                raise error(422, "invalid_district", "Tuman hududga mos emas")
-    data = payload.model_dump(exclude={"password"})
-    data["password_hash"] = hash_password(payload.password)
-    return create_challenge(db, payload.phone, "register", data)
+    if not db.get(Region, payload.region_id) or not payload.department.strip():
+        raise error(422, "employee_details_required", "Hudud va bo‘limni to‘ldiring")
+    if not payload.organization_id and not payload.organization_name.strip():
+        raise error(422, "organization_required", "Tashkilotni kiriting")
+    if payload.organization_id and not db.get(Organization, payload.organization_id):
+        raise error(422, "invalid_organization", "Tashkilot topilmadi")
+    if payload.district_id:
+        district = db.get(District, payload.district_id)
+        if not district or district.region_id != payload.region_id:
+            raise error(422, "invalid_district", "Tuman hududga mos emas")
+    if db.scalar(select(User.id).where(User.login == payload.login)):
+        raise error(409, "login_taken", "Bu login band. Boshqasini tanlang")
+    user = User(login=payload.login, password_hash=hash_password(payload.password), full_name=payload.full_name,
+                phone=payload.phone, role="pending_employee", employee_status="pending_verification",
+                organization_id=payload.organization_id, region_id=payload.region_id,
+                district_id=payload.district_id, is_synthetic=payload.is_synthetic)
+    db.add(user)
+    db.flush()
+    db.add(UserProfile(user_id=user.id, department=payload.department))
+    db.add(EmployeeVerification(user_id=user.id, full_name=payload.full_name, organization_id=payload.organization_id,
+                                organization_name=payload.organization_name, department=payload.department,
+                                region_id=payload.region_id, district_id=payload.district_id,
+                                verification_reference=payload.verification_reference,
+                                requested_role=payload.requested_role))
+    result = issue_session(db, user, payload.device_id)
+    audit(db, "auth.employee_registered", user.id)
+    db.commit()
+    return result
 
 
-@router.post("/auth/login/password")
-def login_with_password(payload: PasswordLoginRequest, db: Session = Depends(get_db)):
-    user = db.scalar(select(User).where(User.phone == payload.phone))
+def refuse_guessing(db: Session, action: str, condition):
+    failures = db.scalar(select(func.count()).select_from(AuditLog).where(
+        AuditLog.action == action, condition, AuditLog.created_at > utcnow() - FAILURE_WINDOW))
+    if failures >= MAX_FAILURES:
+        raise error(429, "too_many_attempts", "Juda ko‘p noto‘g‘ri urinish. 15 daqiqadan keyin qayta urinib ko‘ring")
+
+
+def refuse_password_guessing(db: Session, login: str) -> str:
+    """Counts wrong passwords per login, known or not, so that the answer does not reveal which exist."""
+    key = hash_secret(f"login:{login}")
+    refuse_guessing(db, "auth.password_failed", AuditLog.target_id == key)
+    return key
+
+
+@router.post("/auth/login")
+def login(payload: PasswordLoginRequest, db: Session = Depends(get_db)):
+    key = refuse_password_guessing(db, payload.login)
+    user = db.scalar(select(User).where(User.login == payload.login))
     password_ok = verify_password(payload.password, user.password_hash if user else None)
     if not user or not password_ok or not user.is_active or user.deleted_at:
-        audit(db, "auth.password_failed", user.id if user else None, outcome="denied")
+        audit(db, "auth.password_failed", user.id if user else None, key, outcome="denied")
         db.commit()
-        raise error(401, "invalid_credentials", "Telefon yoki parol noto‘g‘ri")
+        raise error(401, "invalid_credentials", "Login yoki parol noto‘g‘ri")
     intake_allowed(user.is_synthetic)
     if user.role in ADMIN_ROLES or user.mfa_enabled:
-        # Privileged accounts keep the SMS code plus MFA path; a password alone never grants them access.
-        raise error(403, "otp_required", "Ushbu hisob uchun SMS kod orqali kiring")
+        return start_mfa(db, user)
     result = issue_session(db, user, payload.device_id)
     audit(db, "auth.login_password", user.id)
     db.commit()
     return result
 
 
-@router.post("/auth/login", status_code=202)
-def login(payload: PhoneRequest, db: Session = Depends(get_db)):
-    user = db.scalar(select(User).where(User.phone == payload.phone))
-    if user:
-        intake_allowed(user.is_synthetic)
-    else:
-        intake_allowed(False)
-    return create_challenge(db, payload.phone, "login")
+def start_mfa(db: Session, user: User) -> dict:
+    challenge = MFAChallenge(user_id=user.id, expires_at=utcnow() + timedelta(minutes=5))
+    db.add(challenge)
+    db.flush()
+    token = encode_token({"sub": user.id, "challenge": challenge.id}, purpose="mfa", minutes=5)
+    audit(db, "auth.mfa_requested", user.id)
+    db.commit()
+    return {"mfa_required": True, "mfa_setup_required": not user.mfa_enabled, "mfa_challenge_token": token}
 
 
 def issue_session(db: Session, user: User, device_id="unknown", mfa_verified=False, session=None):
@@ -144,69 +190,16 @@ def issue_session(db: Session, user: User, device_id="unknown", mfa_verified=Fal
             "expires_in": settings.access_token_minutes * 60, "user": serialize_user(db, user)}
 
 
-@router.post("/auth/verify-phone")
-def verify_phone(payload: VerifyRequest, db: Session = Depends(get_db)):
-    challenge = db.scalar(select(OTPChallenge).where(OTPChallenge.id == payload.challenge_id).with_for_update())
-    if not challenge or challenge.consumed_at or challenge.expires_at <= utcnow() or challenge.attempts >= settings.otp_max_attempts:
-        raise error(400, "invalid_otp", "Kod yaroqsiz yoki muddati tugagan")
-    challenge.attempts += 1
-    if not hmac.compare_digest(challenge.code_hash, hash_secret(f"{challenge.id}:{payload.code}")):
-        audit(db, "auth.otp_failed", outcome="denied")
-        db.commit()
-        raise error(400, "invalid_otp", "Kod yaroqsiz yoki muddati tugagan")
-    user = db.scalar(select(User).where(User.phone == challenge.phone))
-    if challenge.purpose == "register":
-        if user:
-            raise error(409, "phone_registered", "Bu raqam ro‘yxatdan o‘tgan")
-        data = challenge.registration_data
-        intake_allowed(data.get("is_synthetic", False))
-        employee = data.get("account_type") == "employee"
-        user = User(phone=challenge.phone, full_name=data["full_name"],
-                    role="pending_employee" if employee else "citizen",
-                    employee_status="pending_verification" if employee else "none",
-                    organization_id=data.get("organization_id"), region_id=data.get("region_id"),
-                    district_id=data.get("district_id"), is_synthetic=data.get("is_synthetic", False),
-                    phone_verified_at=utcnow(), password_hash=data.get("password_hash"))
-        db.add(user)
-        db.flush()
-        db.add(UserProfile(user_id=user.id, department=data.get("department")))
-        if employee:
-            db.add(EmployeeVerification(user_id=user.id, full_name=data["full_name"], organization_id=data.get("organization_id"),
-                                        organization_name=data.get("organization_name", ""), department=data.get("department", ""),
-                                        region_id=data["region_id"], district_id=data.get("district_id"),
-                                        verification_reference=data.get("verification_reference"),
-                                        requested_role=data.get("requested_role", "verified_employee")))
-    if not user or not user.is_active or user.deleted_at:
-        db.delete(challenge)
-        db.commit()
-        raise error(401, "invalid_account", "Hisob mavjud emas yoki kirish to‘xtatilgan")
-    intake_allowed(user.is_synthetic)
-    challenge.consumed_at = utcnow()
-    challenge.registration_data = {}
-    if user.role in ADMIN_ROLES or user.mfa_enabled or challenge.purpose == "mfa_setup":
-        # The second factor has its own five-minute window after successful OTP.
-        challenge.expires_at = utcnow() + timedelta(minutes=5)
-        token = encode_token({"sub": user.id, "challenge": challenge.id}, purpose="mfa", minutes=5)
-        audit(db, "auth.mfa_requested", user.id)
-        db.commit()
-        return {"mfa_required": True, "mfa_setup_required": not user.mfa_enabled, "mfa_challenge_token": token}
-    result = issue_session(db, user, payload.device_id)
-    db.delete(challenge)
-    audit(db, "auth.login", user.id)
-    db.commit()
-    return result
-
-
 def mfa_user(db, token):
     try:
         claims = decode_token(token, purpose="mfa")
     except jwt.InvalidTokenError:
         raise error(401, "invalid_mfa_challenge", "Tasdiqlash muddati tugagan") from None
     user = db.get(User, claims["sub"])
-    if not user or not user.is_active:
+    if not user or not user.is_active or user.deleted_at:
         raise error(401, "invalid_mfa_challenge", "Hisobga kirish yopilgan")
-    challenge = db.scalar(select(OTPChallenge).where(OTPChallenge.id == claims.get("challenge")).with_for_update())
-    if not challenge or not challenge.consumed_at or challenge.attempts >= settings.otp_max_attempts + 5:
+    challenge = db.scalar(select(MFAChallenge).where(MFAChallenge.id == claims.get("challenge")).with_for_update())
+    if not challenge or challenge.user_id != user.id or challenge.expires_at <= utcnow() or challenge.attempts >= MFA_MAX_ATTEMPTS:
         raise error(401, "invalid_mfa_challenge", "Tasdiqlash muddati tugagan")
     return user, challenge
 
@@ -221,19 +214,18 @@ def mfa_enroll(payload: MFAEnrollRequest, db: Session = Depends(get_db)):
     secret = decrypt_secret(user.mfa_secret)
     audit(db, "auth.mfa_enrollment_started", user.id)
     db.commit()
-    return {"secret": secret, "provisioning_uri": pyotp.TOTP(secret).provisioning_uri(user.phone, issuer_name="FVV GIS Independent")}
+    return {"secret": secret, "provisioning_uri": pyotp.TOTP(secret).provisioning_uri(user.login or user.email or user.id, issuer_name="FVV GIS Independent")}
 
 
 @router.post("/auth/mfa/verify")
 def mfa_verify(payload: MFAVerifyRequest, db: Session = Depends(get_db)):
     user, challenge = mfa_user(db, payload.challenge_token)
+    refuse_guessing(db, "auth.mfa_failed", AuditLog.actor_id == user.id)
     challenge.attempts += 1
     if not user.mfa_secret or not pyotp.TOTP(decrypt_secret(user.mfa_secret)).verify(payload.code, valid_window=1):
         audit(db, "auth.mfa_failed", user.id, outcome="denied")
         db.commit()
         raise error(400, "invalid_mfa", "Tasdiqlash kodi noto‘g‘ri")
-    # Mark this OTP-backed MFA exchange spent to reject replay of its limited challenge token.
-    challenge.attempts = settings.otp_max_attempts + 5
     user.mfa_enabled = True
     result = issue_session(db, user, payload.device_id, mfa_verified=True)
     db.delete(challenge)
@@ -326,12 +318,34 @@ def update_me(payload: ProfileUpdate, user: User = Depends(get_current_user), db
     return serialize_user(db, user)
 
 
+@router.post("/users/me/password", tags=["Profile"])
+def change_password(payload: PasswordChangeRequest, request: Request, user: User = Depends(get_current_user),
+                    db: Session = Depends(get_db)):
+    if not user.login or not user.password_hash:
+        raise error(409, "no_password", "Bu hisobga Google orqali kiriladi, uning paroli yo‘q")
+    key = refuse_password_guessing(db, user.login)
+    if not verify_password(payload.current_password, user.password_hash):
+        audit(db, "auth.password_failed", user.id, key, outcome="denied")
+        db.commit()
+        raise error(400, "invalid_password", "Joriy parol noto‘g‘ri")
+    user.password_hash = hash_password(payload.new_password)
+    # Whoever knew the old password is signed out everywhere else.
+    current = decode_token(request.headers["authorization"].split(" ", 1)[1])["sid"]
+    for session in db.scalars(select(AuthSession).where(AuthSession.user_id == user.id, AuthSession.id != current,
+                                                        AuthSession.revoked_at.is_(None))).all():
+        session.revoked_at = utcnow()
+    db.execute(delete(MFAChallenge).where(MFAChallenge.user_id == user.id))
+    audit(db, "auth.password_changed", user.id, user.id)
+    db.commit()
+    return {"status": "changed"}
+
+
 @router.delete("/users/me", tags=["Profile"])
 def delete_me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    db.execute(delete(OTPChallenge).where(OTPChallenge.phone == user.phone))
+    db.execute(delete(MFAChallenge).where(MFAChallenge.user_id == user.id))
     user.is_active = False
     user.deleted_at = utcnow()
-    user.phone = f"deleted:{user.id}"
+    user.login = user.google_sub = user.email = user.phone = user.password_hash = None
     user.full_name = "O‘chirilgan hisob"
     user.mfa_secret = None
     user.policy_epoch += 1
@@ -370,4 +384,4 @@ def revoke_session(session_id: str, user: User = Depends(get_current_user), db: 
 def start_optional_mfa(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if user.mfa_enabled:
         raise error(409, "mfa_already_enabled", "Ikki bosqichli himoya yoqilgan")
-    return create_challenge(db, user.phone, "mfa_setup")
+    return start_mfa(db, user)

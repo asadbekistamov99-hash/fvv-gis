@@ -3,6 +3,7 @@ import {
   ClipboardList,
   Edit3,
   Globe,
+  KeyRound,
   LogIn,
   LogOut,
   Moon,
@@ -12,8 +13,9 @@ import {
 } from 'lucide-react';
 import { APP_LOCALES, L10n } from '../core/localization';
 import { useApp } from '../context/AppContext';
-import { AppRoute, canAccountManageReports } from '../types/gis';
+import { AppRoute, accountHandle, canAccountManageReports } from '../types/gis';
 import { BrandLogo } from '../components/BrandLogo';
+import { ChangePasswordForm } from '../components/ChangePasswordForm';
 import {
   ConfirmDialog,
   DataRowView,
@@ -25,11 +27,13 @@ import {
 export const ProfileScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
   onNavigate,
 }) => {
-  const { state, setLocale, setDarkTheme, updateProfileName, logout, deleteAccount } = useApp();
+  const { state, setLocale, setDarkTheme, updateProfileName, logout, deleteAccount, showMessage } =
+    useApp();
   const locale = state.locale;
 
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [nameInput, setNameInput] = useState(state.account?.fullName ?? '');
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
   return (
@@ -49,7 +53,7 @@ export const ProfileScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> 
                   <h3 className="font-display text-lg font-extrabold text-[var(--ink)] truncate">
                     {state.account.fullName}
                   </h3>
-                  <p className="text-xs font-mono text-[var(--ink-muted)]">{state.account.phone}</p>
+                  <p className="text-xs font-mono text-[var(--ink-muted)]">{accountHandle(state.account)}</p>
                 </div>
               </div>
               <button
@@ -186,6 +190,18 @@ export const ProfileScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> 
       {/* Account Actions */}
       {state.account && (
         <div className="space-y-2.5 pt-1">
+          {state.account.login && (
+            <button
+              type="button"
+              onClick={() => setPasswordModalOpen(true)}
+              data-testid="profile_password_button"
+              className="w-full h-12 rounded-xl border border-[var(--outline)] text-sm font-bold text-[var(--ink)] flex items-center justify-center gap-2 hover:bg-[var(--surface-elevated)] cursor-pointer"
+            >
+              <KeyRound className="w-4 h-4" />
+              <span>{L10n.text(locale, 'changePassword')}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => logout(() => onNavigate({ name: 'home' }))}
@@ -241,6 +257,20 @@ export const ProfileScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> 
             {L10n.text(locale, 'save')}
           </button>
         </form>
+      </ModalSheet>
+
+      <ModalSheet
+        open={passwordModalOpen}
+        onClose={() => setPasswordModalOpen(false)}
+        title={L10n.text(locale, 'changePassword')}
+      >
+        <ChangePasswordForm
+          locale={locale}
+          onChanged={() => {
+            setPasswordModalOpen(false);
+            showMessage(L10n.text(locale, 'passwordChangedMsg'));
+          }}
+        />
       </ModalSheet>
 
       <ConfirmDialog

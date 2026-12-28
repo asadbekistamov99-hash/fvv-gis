@@ -35,6 +35,8 @@ export interface ReportParams {
   category: string;
   description: string;
   regionId: string;
+  /** How to reach the author; without it the account's phone or email is sent. */
+  contactPhone?: string;
   location: GeoPoint | null;
   photos: { name: string; dataUrl: string }[];
 }
@@ -309,7 +311,7 @@ export function migrateLocalReports(old: StoreSnapshot): Partial<StoreSnapshot> 
         description: r.description,
         region_id: r.regionId ?? 'UZ-TK',
         geometry: parseGeometry(r.geometryJson),
-        contact_phone: r.contactPhone,
+        contact_information: r.contactPhone,
         reported_at: r.createdAt,
       };
       return reportOperation(payload, r.userId === 'guest-emergency' ? null : r.userId, r.createdAt);
@@ -521,7 +523,7 @@ export function queuedReports(
         description: payload.description,
         regionId: payload.region_id,
         geometryJson: payload.geometry && JSON.stringify(payload.geometry),
-        contactPhone: payload.contact_phone,
+        contactPhone: payload.contact_information ?? payload.contact_phone ?? null,
         status: op.status === 'conflict' ? 'conflict' : 'queued_offline',
         resolution: null,
         isSynthetic: account.isSynthetic,
@@ -535,10 +537,13 @@ export function queuedReports(
 export const Repository = {
   /**
    * Records on this device may belong to a local account made before sign-in moved to the server.
-   * The verified phone number proves ownership, so they follow the user to the server account.
+   * They follow the test accounts and the employees whose login is still their verified phone number.
    */
   adoptLocalRecords(store: StoreSnapshot, account: UserAccountEntity): StoreSnapshot {
-    const local = store.accounts.find((a) => a.phone === account.phone);
+    const testId = SeedData.demoAccounts.find((a) => a.login === account.login)?.id;
+    const local = store.accounts.find(
+      (a) => a.id === account.id || a.id === testId || (a.phone !== null && a.phone === account.login)
+    );
     if (local?.id === account.id) return store;
     if (!local) return { ...store, accounts: [...store.accounts, account] };
     const adoptId = <T extends string | null>(id: T) => (id === local.id ? account.id : id);
@@ -737,7 +742,7 @@ export const Repository = {
         geometry: params.location
           ? (JSON.parse(GeoUtils.encodeGeoJson('Point', [params.location])) as object)
           : null,
-        contact_phone: account.phone,
+        contact_information: params.contactPhone || account.phone || account.email,
         reported_at: nowIso,
       },
       account.id,

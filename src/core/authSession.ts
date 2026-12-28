@@ -1,4 +1,4 @@
-import { OtpChallenge, UserAccountEntity } from '../types/gis';
+import { UserAccountEntity } from '../types/gis';
 import { ApiError, ApiRequest, callApi } from './apiClient';
 
 const USER_SESSION_KEY = 'fvv_gis_session_v1';
@@ -6,7 +6,9 @@ const DEVICE_ID = 'web';
 
 interface ServerUser {
   id: string;
-  phone: string;
+  login: string | null;
+  email: string | null;
+  phone: string | null;
   full_name: string;
   role: string;
   employee_status: string | null;
@@ -34,26 +36,28 @@ interface SessionRecord {
   account: UserAccountEntity;
 }
 
-export interface RegistrationParams {
-  phone: string;
+export interface EmployeeApplicationParams {
+  login: string;
   password: string;
   fullName: string;
-  isEmployeeApplication: boolean;
+  phone: string;
   organizationId: string | null;
   organizationName: string;
-  regionId: string | null;
+  regionId: string;
   department: string;
   verificationReference: string;
   isSynthetic: boolean;
 }
 
-export type OtpResult =
+export type PasswordResult =
   | { kind: 'signedIn'; account: UserAccountEntity }
   | { kind: 'mfa'; token: string; setupRequired: boolean };
 
 export function toAccount(user: ServerUser): UserAccountEntity {
   return {
     id: user.id,
+    login: user.login,
+    email: user.email,
     phone: user.phone,
     fullName: user.full_name,
     role: user.role,
@@ -64,14 +68,6 @@ export function toAccount(user: ServerUser): UserAccountEntity {
     policyEpoch: user.policy_epoch,
     isSynthetic: user.is_synthetic,
   };
-}
-
-async function toChallenge(
-  phone: string,
-  response: Promise<{ challenge_id: string; dev_otp?: string }>
-): Promise<OtpChallenge> {
-  const { challenge_id, dev_otp } = await response;
-  return { challengeId: challenge_id, phone, devOtp: dev_otp ?? null };
 }
 
 /**
@@ -111,42 +107,21 @@ export class AuthSession {
     };
   };
 
-  requestLoginOtp(phone: string): Promise<OtpChallenge> {
-    return toChallenge(
-      phone,
-      callApi('/auth/login', { method: 'POST', body: { phone, device_id: DEVICE_ID } })
-    );
-  }
-
-  requestRegisterOtp(params: RegistrationParams): Promise<OtpChallenge> {
-    const employee = params.isEmployeeApplication;
-    return toChallenge(
-      params.phone,
-      callApi('/auth/register', {
+  /** Citizens: the ID token that Google gave to this page. */
+  async signInWithGoogle(credential: string): Promise<UserAccountEntity> {
+    return this.accept(
+      await callApi<SessionResponse>('/auth/google', {
         method: 'POST',
-        body: {
-          phone: params.phone,
-          device_id: DEVICE_ID,
-          password: params.password,
-          full_name: params.fullName,
-          account_type: employee ? 'employee' : 'citizen',
-          is_synthetic: params.isSynthetic,
-          ...(employee && {
-            organization_id: params.organizationId,
-            organization_name: params.organizationName,
-            region_id: params.regionId,
-            department: params.department,
-            verification_reference: params.verificationReference || null,
-          }),
-        },
+        body: { credential, device_id: DEVICE_ID },
       })
     );
   }
 
-  async verifyOtp(challengeId: string, code: string): Promise<OtpResult> {
-    const response = await callApi<SessionResponse | MfaRequiredResponse>('/auth/verify-phone', {
+  /** Employees and administrators. */
+  async signInWithPassword(login: string, password: string): Promise<PasswordResult> {
+    const response = await callApi<SessionResponse | MfaRequiredResponse>('/auth/login', {
       method: 'POST',
-      body: { challenge_id: challengeId, code, device_id: DEVICE_ID },
+      body: { login, password, device_id: DEVICE_ID },
     });
     if ('mfa_required' in response) {
       return {
@@ -156,6 +131,28 @@ export class AuthSession {
       };
     }
     return { kind: 'signedIn', account: this.accept(response) };
+  }
+
+  /** Creates an employee account that waits for an administrator's approval, and signs in to it. */
+  async applyAsEmployee(params: EmployeeApplicationParams): Promise<UserAccountEntity> {
+    return this.accept(
+      await callApi<SessionResponse>('/auth/register', {
+        method: 'POST',
+        body: {
+          login: params.login,
+          password: params.password,
+          device_id: DEVICE_ID,
+          full_name: params.fullName,
+          phone: params.phone || null,
+          organization_id: params.organizationId,
+          organization_name: params.organizationName,
+          region_id: params.regionId,
+          department: params.department,
+          verification_reference: params.verificationReference || null,
+          is_synthetic: params.isSynthetic,
+        },
+      })
+    );
   }
 
   /** Returns the secret the user adds to an authenticator app. */
@@ -202,6 +199,14 @@ export class AuthSession {
       body: { full_name: fullName },
     });
     if (this.record) this.setRecord({ ...this.record, account: toAccount(user) });
+  }
+
+  /** The server ends the account's other sessions. */
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    await this.request('/users/me/password', {
+      method: 'POST',
+      body: { current_password: currentPassword, new_password: newPassword },
+    });
   }
 
   async deleteAccount(): Promise<void> {

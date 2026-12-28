@@ -22,7 +22,7 @@ def retention_context(db, monkeypatch, tmp_path):
         "report_retention_days": 30, "audit_retention_days": 90, "backup_retention_days": 7,
     }.items():
         monkeypatch.setattr(worker.settings, key, value)
-    user = User(phone="+998901001234", full_name="Synthetic test", role="citizen", is_synthetic=True)
+    user = User(google_sub="synthetic", full_name="Synthetic test", role="citizen", is_synthetic=True)
     db.add(user)
     db.flush()
     report = CitizenReport(

@@ -13,8 +13,9 @@ from app.api.gis import category_dict
 from app.api.infrastructure import Actor, Db
 from app.core.config import settings
 from app.core.policy import EMPLOYEE_ROLES, can_access, effective_roles, require_global_permission, require_permission, scope_query
+from app.core.security import hash_password, temporary_password
 from app.models import (AuditLog, AuthSession, CategorySchemaVersion, CitizenReport, DeviceRegistration,
-    EmployeeVerification, InfrastructureCategory, InfrastructureObject, Notification, Organization,
+    EmployeeVerification, InfrastructureCategory, MFAChallenge, InfrastructureObject, Notification, Organization,
     RoleAssignment, User)
 from app.services.registry import as_json, audit, now, visible_data
 
@@ -56,7 +57,11 @@ def verifications(db: Db, user: Actor, status: str | None = "pending_verificatio
     rows = db.scalars(query.order_by(EmployeeVerification.created_at)).all()
     fields = ("id", "user_id", "full_name", "organization_id", "organization_name", "department", "region_id", "district_id",
               "verification_reference", "requested_role", "status", "reviewed_by", "reviewed_at", "review_note", "created_at")
-    return {"items": [{**{key: as_json(getattr(row, key)) for key in fields}, "phone": db.get(User, row.user_id).phone} for row in rows], "total": len(rows)}
+    items = []
+    for row in rows:
+        person = db.get(User, row.user_id)
+        items.append({**{key: as_json(getattr(row, key)) for key in fields}, "login": person.login, "phone": person.phone})
+    return {"items": items, "total": len(items)}
 
 
 class VerificationDecision(BaseModel):
@@ -180,7 +185,7 @@ def employees(db: Db, user: Actor):
     rows = db.scalars(query.order_by(User.created_at.desc())).all()
     items = []
     for row in rows:
-        item = {key: as_json(getattr(row, key)) for key in ("id", "phone", "full_name", "role", "employee_status", "region_id", "district_id", "organization_id", "is_active", "is_synthetic", "policy_epoch")}
+        item = {key: as_json(getattr(row, key)) for key in ("id", "login", "email", "phone", "full_name", "role", "employee_status", "region_id", "district_id", "organization_id", "is_active", "is_synthetic", "policy_epoch")}
         assignments = db.scalars(select(RoleAssignment).where(RoleAssignment.user_id == row.id)).all()
         visible = [assignment for assignment in assignments if manageable_assignment(db, user, assignment)]
         fields = ("id", "role_id", "region_id", "district_id", "organization_id", "max_sensitivity", "categories", "assigned_object_ids")
@@ -204,6 +209,25 @@ def suspend(user_id: str, db: Db, user: Actor):
     audit(db, user, "employee.suspend", person.id)
     db.commit()
     return {"id": person.id, "is_active": False}
+
+
+@router.post("/admin/users/{user_id}/password")
+def reset_password(user_id: str, db: Db, user: Actor):
+    """Gives an employee a new temporary password, shown to the administrator once."""
+    require_permission(user, "employees.verify", db)
+    person = db.scalars(scope_query(db, user, select(User), model=User, permission="employees.verify").where(User.id == user_id)).first()
+    if person is None or not person.login or person.deleted_at:
+        raise HTTPException(404, "Xodim topilmadi")
+    if person.id == user.id:
+        raise HTTPException(403, "O‘z parolingizni Profil bo‘limida almashtiring")
+    protect_existing_grants(db, user, person)
+    password = temporary_password()
+    person.password_hash = hash_password(password)
+    db.execute(delete(MFAChallenge).where(MFAChallenge.user_id == person.id))
+    revoke_sessions(db, person)
+    audit(db, user, "employee.password_reset", person.id)
+    db.commit()
+    return {"id": person.id, "login": person.login, "temporary_password": password}
 
 
 @router.post("/admin/users/{user_id}/roles")

@@ -1,16 +1,65 @@
+import re
 from typing import Literal
 
 import phonenumbers
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
-class PhoneRequest(BaseModel):
-    phone: str
+def strong_password(value: str) -> str:
+    if not any(ch.isalpha() for ch in value) or not any(ch.isdigit() for ch in value):
+        raise ValueError("Parolda kamida bitta harf va bitta raqam bo‘lsin")
+    return value
+
+
+def valid_login(value: str) -> str:
+    value = value.strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,39}", value):
+        raise ValueError("Login 3–40 ta lotin harfi, raqam, nuqta yoki chiziqchadan iborat bo‘lsin")
+    return value
+
+
+class PasswordLoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    login: str = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=1, max_length=128)
     device_id: str = Field(default="unknown", max_length=200)
+
+    @field_validator("login")
+    @classmethod
+    def normalized(cls, value: str) -> str:
+        return value.strip().lower()
+
+
+class GoogleLoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    credential: str = Field(min_length=20, max_length=8000)
+    device_id: str = Field(default="unknown", max_length=200)
+
+
+class EmployeeApplicationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    login: str
+    password: str = Field(min_length=8, max_length=128)
+    device_id: str = Field(default="unknown", max_length=200)
+    full_name: str = Field(min_length=2, max_length=200)
+    phone: str | None = None
+    organization_id: str | None = None
+    organization_name: str = Field(default="", max_length=200)
+    department: str = Field(min_length=1, max_length=200)
+    region_id: str
+    district_id: str | None = None
+    verification_reference: str | None = Field(default=None, max_length=200)
+    requested_role: str = Field(default="verified_employee", max_length=40)
+    is_synthetic: bool = False
+
+    _login = field_validator("login")(valid_login)
+    _password = field_validator("password")(strong_password)
 
     @field_validator("phone")
     @classmethod
-    def valid_phone(cls, value: str) -> str:
+    def valid_phone(cls, value: str | None) -> str | None:
+        if not value or not value.strip():
+            return None
         try:
             parsed = phonenumbers.parse(value, "UZ")
         except phonenumbers.NumberParseException as exc:
@@ -20,37 +69,12 @@ class PhoneRequest(BaseModel):
         return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
 
 
-class PasswordLoginRequest(PhoneRequest):
+class PasswordChangeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    password: str = Field(min_length=1, max_length=128)
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
 
-
-class RegisterRequest(PhoneRequest):
-    model_config = ConfigDict(populate_by_name=True, extra="forbid")
-    password: str = Field(min_length=8, max_length=128)
-    full_name: str = Field(min_length=2, max_length=200)
-    account_type: Literal["citizen", "employee"] = Field(default="citizen", validation_alias=AliasChoices("account_type", "registration_type", "user_type"))
-    organization_id: str | None = None
-    organization_name: str = Field(default="", max_length=200)
-    department: str = Field(default="", max_length=200)
-    region_id: str | None = None
-    district_id: str | None = None
-    verification_reference: str | None = Field(default=None, max_length=200)
-    requested_role: str = Field(default="verified_employee", max_length=40)
-    is_synthetic: bool = False
-
-    @field_validator("password")
-    @classmethod
-    def strong_enough(cls, value: str) -> str:
-        if not any(ch.isalpha() for ch in value) or not any(ch.isdigit() for ch in value):
-            raise ValueError("Parolda kamida bitta harf va bitta raqam bo‘lsin")
-        return value
-
-
-class VerifyRequest(BaseModel):
-    challenge_id: str
-    code: str = Field(pattern=r"^\d{6}$")
-    device_id: str = Field(default="unknown", max_length=200)
+    _password = field_validator("new_password")(strong_password)
 
 
 class RefreshRequest(BaseModel):

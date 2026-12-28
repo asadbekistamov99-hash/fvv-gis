@@ -4,7 +4,7 @@ import { ApiError } from './apiClient';
 import { AuthSession } from './authSession';
 
 const KEY = 'session';
-const user = { id: 'u1', phone: '+998900000011', full_name: 'A', role: 'verified_employee', employee_status: 'verified' };
+const user = { id: 'u1', login: 'xodim-a', full_name: 'A', role: 'verified_employee', employee_status: 'verified' };
 
 let stored: Map<string, string>;
 let requests: { path: string; body: Record<string, string>; token: string | null }[];
@@ -40,7 +40,7 @@ beforeEach(() => {
 async function signedIn(key: string | null = KEY): Promise<AuthSession> {
   respond = () => [200, tokens(1)];
   const session = new AuthSession(key);
-  assert.equal((await session.verifyOtp('c', '111111')).kind, 'signedIn');
+  assert.equal((await session.signInWithPassword('xodim-a', 'p')).kind, 'signedIn');
   return session;
 }
 
@@ -56,11 +56,19 @@ test('the admin session is never written to storage', async () => {
   assert.equal(stored.size, 0);
 });
 
-test('a code that still needs MFA does not sign the user in', async () => {
+test('a password that still needs MFA does not sign the user in', async () => {
   respond = () => [200, { mfa_required: true, mfa_setup_required: true, mfa_challenge_token: 't' }];
   const session = new AuthSession(KEY);
-  assert.deepEqual(await session.verifyOtp('c', '111111'), { kind: 'mfa', token: 't', setupRequired: true });
+  assert.deepEqual(await session.signInWithPassword('a', 'p'), { kind: 'mfa', token: 't', setupRequired: true });
   assert.equal(session.getAccount(), null);
+});
+
+test('a Google credential signs the citizen in', async () => {
+  respond = (path, body) =>
+    path === '/auth/google' && body.credential === 'id-token' ? [200, tokens(1, 'citizen')] : [401, {}];
+  const session = new AuthSession(KEY);
+  assert.equal((await session.signInWithGoogle('id-token')).role, 'citizen');
+  assert.equal(new AuthSession(KEY).getAccount()?.id, 'u1');
 });
 
 test('a role edited in storage is replaced by the server role', async () => {
