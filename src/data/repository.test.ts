@@ -71,6 +71,7 @@ function edit(
       operationalStatus: 'working',
       passportJson: '{}',
       accuracyM: null,
+      address: '',
       attachments,
     },
     accountByLogin(store, 'xodim-a')

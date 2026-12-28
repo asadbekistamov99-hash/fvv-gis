@@ -65,6 +65,15 @@ function canvasZoomToMapLibre(canvasZoom: number): number {
   return Math.max(3.5, Math.min(19.0, 5.2 + 2.2 * log2));
 }
 
+function showsViewport(map: maplibregl.Map, viewport: MapViewport): boolean {
+  const { lat, lng } = map.getCenter();
+  return (
+    Math.abs(lat - viewport.centerLat) < 0.0004 &&
+    Math.abs(lng - viewport.centerLon) < 0.0004 &&
+    Math.abs(map.getZoom() - canvasZoomToMapLibre(viewport.zoom)) < 0.08
+  );
+}
+
 function mapLibreZoomToCanvas(mlZoom: number): number {
   return Math.max(0.5, Math.min(256, Math.pow(2, (mlZoom - 5.2) / 2.2)));
 }
@@ -722,6 +731,9 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
         programmaticMoveRef.current = false;
         return;
       }
+      // The map also reports a move when only its layout changed; passing that on could undo
+      // a new viewport that has not reached the map yet.
+      if (showsViewport(map, propsRef.current.viewport)) return;
       const c = map.getCenter();
       propsRef.current.onViewportChange({
         centerLat: c.lat,
@@ -857,22 +869,15 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    const camCenter = map.getCenter();
-    const camZoom = map.getZoom();
-    const desiredZoom = canvasZoomToMapLibre(viewport.zoom);
-    const sameTarget =
-      Math.abs(camCenter.lat - viewport.centerLat) < 0.0004 &&
-      Math.abs(camCenter.lng - viewport.centerLon) < 0.0004 &&
-      Math.abs(camZoom - desiredZoom) < 0.08;
-    if (!sameTarget) {
+    if (!showsViewport(map, viewport)) {
       programmaticMoveRef.current = true;
       map.easeTo({
         center: [viewport.centerLon, viewport.centerLat],
-        zoom: desiredZoom,
+        zoom: canvasZoomToMapLibre(viewport.zoom),
         duration: 320,
       });
     }
-  }, [viewport.centerLat, viewport.centerLon, viewport.zoom]);
+  }, [viewport]);
 
   return <div ref={containerRef} className="w-full h-full" />;
 };

@@ -63,6 +63,7 @@ export interface ObjectEditParams {
   operationalStatus: string;
   passportJson: string;
   accuracyM: number | null;
+  address: string;
   /** Whether citizens may see it; left out to keep it as it is. */
   sensitivity?: string;
   attachments: { filename: string; uriString: string }[];
@@ -589,6 +590,7 @@ export const Repository = {
       operational_status: params.operationalStatus,
       passport: JSON.parse(params.passportJson) as Record<string, unknown>,
       accuracy_m: params.accuracyM,
+      address: params.address.trim() || null,
     };
     if (params.sensitivity && params.sensitivity !== (existing?.sensitivity ?? 'internal')) {
       payload.sensitivity = params.sensitivity;

@@ -497,6 +497,53 @@ const STRINGS: Record<string, Record<AppLocale, string>> = {
     ru: 'Ближе, но неисправны или с неизвестным состоянием',
     en: 'Closer, but out of order or of unknown status',
   },
+  fixLocationAndData: {
+    uz: 'Joyi va ma’lumotini tuzatish',
+    ru: 'Исправить место и данные',
+    en: 'Correct the place and data',
+  },
+  address: { uz: 'Manzil yoki mo‘ljal', ru: 'Адрес или ориентир', en: 'Address or landmark' },
+  placeOnMap: {
+    uz: 'Obyekt yonida turib GPS tugmasini bosing yoki xaritada aniq joyini bosing.',
+    ru: 'Встаньте рядом с объектом и нажмите GPS или укажите точное место на карте.',
+    en: 'Stand next to the object and press GPS, or tap its exact place on the map.',
+  },
+  measuringLocation: {
+    uz: 'Joylashuv aniqlanmoqda, obyekt yonida turing…',
+    ru: 'Определяем место, стойте рядом с объектом…',
+    en: 'Measuring the position, stay next to the object…',
+  },
+  gpsInaccurate: {
+    uz: 'GPS aniqligi past. Xaritani kattalashtirib, obyektning aniq joyini bosing.',
+    ru: 'Точность GPS низкая. Увеличьте карту и укажите точное место.',
+    en: 'GPS accuracy is low. Zoom in and tap the exact place.',
+  },
+  outsideUzbekistan: {
+    uz: 'Koordinata O‘zbekistondan tashqarida. Kenglik va uzunlik almashib ketmaganini tekshiring.',
+    ru: 'Координаты вне Узбекистана. Проверьте, не перепутаны ли широта и долгота.',
+    en: 'The coordinates are outside Uzbekistan. Check that latitude and longitude are not swapped.',
+  },
+  alreadyRegistered: {
+    uz: 'Bu yerda ro‘yxatga olingan obyekt bor',
+    ru: 'Здесь уже есть зарегистрированный объект',
+    en: 'An object is already registered here',
+  },
+  editExisting: { uz: 'O‘shani tahrirlash', ru: 'Изменить его', en: 'Edit that one' },
+  formIncomplete: {
+    uz: 'Majburiy ma’lumotlarni to‘ldiring',
+    ru: 'Заполните обязательные данные',
+    en: 'Fill in the required data',
+  },
+  measurementNeedsDate: {
+    uz: 'Bosim yoki suv sarfi kiritilsa, o‘lchov sanasi ham kerak.',
+    ru: 'Для давления или расхода нужна дата измерения.',
+    en: 'Pressure or flow needs the date it was measured.',
+  },
+  hydrantAccessBlocked: {
+    uz: 'Yong‘in mashinasi bora olmaydi',
+    ru: 'Подъезд перекрыт',
+    en: 'No access for a fire engine',
+  },
   hydrantUnverified: { uz: 'Tasdiqlanmagan', ru: 'Не подтверждён', en: 'Not verified' },
   pathfindingTitle: {
     uz: 'Obyektga yo‘l topish',

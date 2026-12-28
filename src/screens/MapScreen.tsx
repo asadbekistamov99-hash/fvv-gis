@@ -43,6 +43,7 @@ import {
   MapViewport,
   MarkerCluster,
   RegistryCategoryGroup,
+  canAccountEditObjects,
 } from '../types/gis';
 import {
   CategoryIcon,
@@ -793,6 +794,7 @@ export const MapScreen: React.FC<{
         marker={selectedMarker}
         locale={locale}
         isEmployee={state.isEmployee}
+        canEdit={canAccountEditObjects(state.account)}
         onDismiss={() => setSelectedMarker(null)}
         onCenterOnMarker={(m) => {
           setViewport({
@@ -808,6 +810,7 @@ export const MapScreen: React.FC<{
           setSelectedMarker(null);
           onNavigate({ name: 'passport', objectId: id });
         }}
+        onEdit={(id) => onNavigate({ name: 'objectForm', objectId: id, atLocation: true })}
       />
 
       {emergencyPin && (

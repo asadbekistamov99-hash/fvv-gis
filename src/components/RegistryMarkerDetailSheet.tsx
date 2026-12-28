@@ -1,8 +1,7 @@
 import React from 'react';
-import { Crosshair, FileText, Flame, Navigation } from 'lucide-react';
-import { AppLocale, GisRegistryItem } from '../types/gis';
+import { Crosshair, FileText, Flame, MapPinned, Navigation } from 'lucide-react';
+import { AppLocale, GisRegistryItem, isIncident } from '../types/gis';
 import { L10n } from '../core/localization';
-import { isIncident } from '../core/reports';
 import {
   CategoryIcon,
   DataRowView,
@@ -15,23 +14,27 @@ interface RegistryMarkerDetailSheetProps {
   marker: GisRegistryItem | null;
   locale: AppLocale;
   isEmployee: boolean;
+  canEdit: boolean;
   onDismiss: () => void;
   onCenterOnMarker: (marker: GisRegistryItem) => void;
   onFindRoute: (marker: GisRegistryItem) => void;
   /** Shown for a reported incident. */
   onFindHydrant: (marker: GisRegistryItem) => void;
   onOpenPassport: (objectId: string) => void;
+  onEdit: (objectId: string) => void;
 }
 
 export const RegistryMarkerDetailSheet: React.FC<RegistryMarkerDetailSheetProps> = ({
   marker,
   locale,
   isEmployee,
+  canEdit,
   onDismiss,
   onCenterOnMarker,
   onFindRoute,
   onFindHydrant,
   onOpenPassport,
+  onEdit,
 }) => {
   if (!marker) return null;
 
@@ -86,7 +89,7 @@ export const RegistryMarkerDetailSheet: React.FC<RegistryMarkerDetailSheetProps>
           <DataRowView label={L10n.text(locale, 'updated')} value={marker.updatedAt} mono />
         </div>
 
-        {isIncident(marker) && (
+        {isIncident(marker.id) && (
           <button
             type="button"
             onClick={() => onFindHydrant(marker)}
@@ -107,6 +110,18 @@ export const RegistryMarkerDetailSheet: React.FC<RegistryMarkerDetailSheetProps>
           <Navigation className="w-4 h-4" />
           <span>{L10n.text(locale, 'shortestRoute')}</span>
         </button>
+
+        {canEdit && !isIncident(marker.id) && (
+          <button
+            type="button"
+            onClick={() => onEdit(marker.id)}
+            data-testid="marker_sheet_edit_button"
+            className="w-full h-12 rounded-xl border border-[var(--primary)] text-[var(--primary)] font-bold text-sm flex items-center justify-center gap-2 hover:bg-[var(--surface-elevated)] cursor-pointer"
+          >
+            <MapPinned className="w-4 h-4" />
+            <span>{L10n.text(locale, 'fixLocationAndData')}</span>
+          </button>
+        )}
 
         <div className="flex gap-2.5">
           <button

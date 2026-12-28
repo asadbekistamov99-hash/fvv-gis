@@ -10,7 +10,7 @@ import {
   Send,
 } from 'lucide-react';
 import { GeoUtils, localizedCategoryName, localizedRegionName, representativePoint } from '../core/geoUtils';
-import { parsePassport, passportFieldText, passportFieldsFor } from '../core/passportFields';
+import { parsePassport, passportFieldDisplay, passportFieldsFor } from '../core/passportFields';
 import { requestBrowserGpsFix } from '../core/locationHelper';
 import { L10n } from '../core/localization';
 import { useApp } from '../context/AppContext';
@@ -188,11 +188,12 @@ export const PassportScreen: React.FC<{
           {obj.accuracyM !== null && (
             <DataRowView label={L10n.text(locale, 'accuracy')} value={`±${obj.accuracyM} m`} mono />
           )}
+          {obj.address && <DataRowView label={L10n.text(locale, 'address')} value={obj.address} />}
           {fields.map((field) => {
-            const text = passportFieldText(field, passport[field.key]);
+            const text = passportFieldDisplay(locale, field, passport[field.key]);
             if (text === '') return null;
             const label = L10n.pick(locale, field.labelUz, field.labelRu, field.labelEn);
-            return <DataRowView key={field.key} label={label} value={text} mono={field.kind !== 'text'} />;
+            return <DataRowView key={field.key} label={label} value={text} mono={field.kind !== 'text' && field.kind !== 'select'} />;
           })}
           {otherValues.map(([key, value]) => (
             <DataRowView key={key} label={key.replace(/_/g, ' ')} value={String(value)} />

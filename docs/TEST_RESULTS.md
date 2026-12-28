@@ -1,5 +1,13 @@
 # Verification results
 
+## Registering hydrants in the field, 2026-12-28
+
+- Web app: type check and lint clean, **39 tests passed**, production build succeeded. The API code did not change.
+- Browser, phone size, as an employee: no way on without a place; GPS improving from 24 m to 4 m; a tap on the map; swapped coordinates refused; status and measurement date required; address and new passport fields saved; a repeated entry at the same place pointed to the registered one; its place corrected; the hydrant found by the nearest-hydrant search.
+- Fixed on the way: the map did not move to a GPS position that arrived late.
+- Registry, inspection, file, route, offline and administrator scenarios were repeated and passed. When many ran at once some sign-ins were refused by the limit of 15 a minute from one address; they passed when run apart.
+- Not checked: satellite pictures (blocked in the test environment) and GPS of a real phone.
+
 ## Nearest hydrant, 2026-12-28
 
 - API suite: **98 passed**. Web app: type check and lint clean, **37 tests passed**, production build succeeded.

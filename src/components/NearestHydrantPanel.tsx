@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Flame, LocateFixed, Phone, X } from 'lucide-react';
 import { L10n } from '../core/localization';
 import { HydrantOption, findHydrants, rankByRoad } from '../core/nearestHydrant';
+import { ACCESS_BLOCKED, parsePassport } from '../core/passportFields';
 import { loadRoadDistances } from '../data/directionsApi';
 import { AppLocale, GeoPoint, GisRegistryItem, InfrastructureObjectEntity } from '../types/gis';
 import { SyntheticBadge, triggerPhoneCall } from './CommonComponents';
@@ -26,19 +27,15 @@ interface NearestHydrantPanelProps {
 const formatDistance = (meters: number) =>
   meters < 1000 ? `${Math.round(meters)} m` : `${(meters / 1000).toFixed(2)} km`;
 
-function waterSupply(passportJson: string | undefined): string {
-  try {
-    const { flow_lps, measured_pressure_kpa, connection_diameter_mm } = JSON.parse(passportJson ?? '{}');
-    return [
-      flow_lps && `${flow_lps} L/s`,
-      measured_pressure_kpa && `${measured_pressure_kpa} kPa`,
-      connection_diameter_mm && `Ø${connection_diameter_mm} mm`,
-    ]
-      .filter(Boolean)
-      .join(' · ');
-  } catch {
-    return '';
-  }
+function waterSupply(passport: Record<string, unknown>): string {
+  const { flow_lps, measured_pressure_kpa, connection_diameter_mm } = passport;
+  return [
+    flow_lps && `${flow_lps} L/s`,
+    measured_pressure_kpa && `${measured_pressure_kpa} kPa`,
+    connection_diameter_mm && `Ø${connection_diameter_mm} mm`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 export const NearestHydrantPanel: React.FC<NearestHydrantPanelProps> = ({
@@ -88,7 +85,7 @@ export const NearestHydrantPanel: React.FC<NearestHydrantPanelProps> = ({
     if (fire && chosenMarker) onChoose(fire, chosenMarker);
   }, [fire, chosenMarker, onChoose]);
 
-  const passports = useMemo(() => new Map(objects.map((o) => [o.id, o.passportJson])), [objects]);
+  const records = useMemo(() => new Map(objects.map((o) => [o.id, o])), [objects]);
 
   return (
     <div
@@ -147,7 +144,9 @@ export const NearestHydrantPanel: React.FC<NearestHydrantPanelProps> = ({
           )}
           <ol className="space-y-2">
             {options.slice(0, SHOWN).map(({ marker, straightM, road }, i) => {
-              const water = waterSupply(passports.get(marker.id));
+              const record = records.get(marker.id);
+              const passport = parsePassport(record?.passportJson ?? '{}');
+              const water = waterSupply(passport);
               return (
                 <li key={marker.id}>
                   <button
@@ -174,6 +173,14 @@ export const NearestHydrantPanel: React.FC<NearestHydrantPanelProps> = ({
                         ? `${L10n.text(locale, 'hydrantByRoad')}, ${Math.max(1, Math.round(road.durationS / 60))} ${L10n.text(locale, 'etaMinutes')} · ${formatDistance(straightM)} ${L10n.text(locale, 'hydrantStraight')}`
                         : L10n.text(locale, 'hydrantStraight')}
                     </span>
+                    {record?.address && (
+                      <span className="block text-xs text-[var(--ink)]">{record.address}</span>
+                    )}
+                    {passport.accessibility_status === ACCESS_BLOCKED && (
+                      <span className="block text-xs font-bold text-[var(--error)]">
+                        {L10n.text(locale, 'hydrantAccessBlocked')}
+                      </span>
+                    )}
                     {water && <span className="block text-xs font-bold text-[var(--ink)]">{water}</span>}
                     {marker.lifecycle !== 'published' && (
                       <span className="block text-xs font-bold text-[var(--error)]">

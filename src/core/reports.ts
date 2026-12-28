@@ -47,17 +47,12 @@ export function reportNumber(reportId: string): string {
 }
 
 /** The map marker of an emergency report that is still open. */
-const INCIDENT_ID_PREFIX = 'emg-';
-
-/** Whether a map marker is a citizen's emergency report rather than a registered object. */
-export const isIncident = ({ id }: { id: string }) => id.startsWith(INCIDENT_ID_PREFIX);
-
 export function toIncident(report: CitizenReportEntity): InfrastructureObjectEntity | null {
   if (!isEmergencyReport(report) || !report.geometryJson) return null;
   if (CLOSED_STATUSES.has(report.status)) return null;
   const number = reportNumber(report.id).slice(1);
   return {
-    id: `${INCIDENT_ID_PREFIX}${report.id}`,
+    id: `emg-${report.id}`,
     code: `EMG-${number}`,
     name: report.description.split(':')[0].slice(0, 80),
     description: report.description,

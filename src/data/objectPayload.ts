@@ -12,6 +12,7 @@ export interface ObjectPayload {
   operational_status: string;
   passport: Record<string, unknown>;
   accuracy_m: number | null;
+  address?: string | null;
   /** Sent only when it changes: the server refuses to change it after publication. */
   sensitivity?: string;
 }
@@ -57,6 +58,7 @@ function editableFields(data: Omit<ObjectPayload, 'description'> & { description
     operationalStatus: data.operational_status,
     passportJson: JSON.stringify(data.passport ?? {}),
     accuracyM: data.accuracy_m ?? null,
+    address: data.address ?? '',
   };
 }
 

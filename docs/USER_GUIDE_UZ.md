@@ -11,6 +11,17 @@ FVV GIS Uzbekistan mustaqil platformadir. Favqulodda holatda ilovadagi murojaatn
 
 Qidiruv faqat bazaga kiritilgan va holati “ishlaydi” bo‘lgan gidrantlarni taklif qiladi. Fuqarolarga faqat ommaviy xaritaga chiqarilganlari ko‘rinadi. Bazadagi holat gidrant ayni paytda ishlashini kafolatlamaydi.
 
+## Gidrantni ro‘yxatga olish (xodim)
+
+1. “Qo‘shish” tugmasini bosing. Kategoriya “Yong‘in gidrantlari” bo‘lib turadi; hududni tekshiring.
+2. Gidrant yonida turib “GPS joylashuvim” ni bosing: ilova 20 soniyagacha o‘lchab, eng aniq natijani oladi. Aniqlik 10 metrdan yomon bo‘lsa, xaritani kattalashtirib, gidrantning o‘z joyini bosing. Joy belgilanmaguncha davom etib bo‘lmaydi.
+3. “Bu yerda ro‘yxatga olingan obyekt bor” yozuvi chiqsa, yangisini qo‘shmang: “O‘shani tahrirlash” ni bosing.
+4. Kod, nom, manzil yoki mo‘ljal va holatni kiriting. Holatni gidrantni tekshirgandan keyingina tanlang.
+5. O‘rnatilishi, turi, mashina bora olishi, diametri, bosimi va suv sarfini kiriting. Bosim kPa da yoziladi, ostida bar qiymati ko‘rinadi. O‘lchov sanasisiz bosim va sarf qabul qilinmaydi.
+6. Suratini biriktiring, saqlang va pasportdagi “Ko‘rib chiqishga yuborish” ni bosing.
+
+Mavjud gidrantning joyini tuzatish uchun uni xaritada bosib, “Joyi va ma’lumotini tuzatish” ni tanlang.
+
 ## Fuqaro
 
 1. “Kirish” → “Fuqaro” bo‘limida Google tugmasini bosing va hisobingizni tanlang. Alohida ro‘yxatdan o‘tish yoki parol kerak emas.

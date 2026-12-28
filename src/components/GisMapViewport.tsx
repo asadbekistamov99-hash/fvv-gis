@@ -48,6 +48,7 @@ interface GisMapViewportProps {
   onTransitStopTap: (name: string, kind: 'rail' | 'bus') => void;
   onStreetViewTap: (point: GeoPoint) => void;
   onSdkBadgeClick: () => void;
+  showBadge?: boolean;
 }
 
 export const GisMapViewport: React.FC<GisMapViewportProps> = ({
@@ -80,6 +81,7 @@ export const GisMapViewport: React.FC<GisMapViewportProps> = ({
   onTransitStopTap,
   onStreetViewTap,
   onSdkBadgeClick,
+  showBadge = true,
 }) => {
   const [googleMapFailed, setGoogleMapFailed] = useState(false);
   const [mapLoadFailed, setMapLoadFailed] = useState(false);
@@ -201,7 +203,7 @@ export const GisMapViewport: React.FC<GisMapViewportProps> = ({
       )}
 
       {/* Top-left unobtrusive status badge below search + chip overlay */}
-      <button
+      {showBadge && <button
         type="button"
         onClick={onSdkBadgeClick}
         data-testid="map_sdk_placeholder_badge"
@@ -216,7 +218,7 @@ export const GisMapViewport: React.FC<GisMapViewportProps> = ({
           <Globe className="w-3.5 h-3.5" />
         )}
         <span>{badgeLabel}</span>
-      </button>
+      </button>}
     </div>
   );
 };

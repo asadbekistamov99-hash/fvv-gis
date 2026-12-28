@@ -13,27 +13,47 @@ import {
 import { GeoUtils, allGeometryPoints, localizedCategoryName, localizedRegionName, representativePoint } from '../core/geoUtils';
 import {
   applyPassportFields,
+  lacksMeasurementDate,
   parsePassport,
   passportFieldText,
   passportFieldsFor,
 } from '../core/passportFields';
 import { isUploadablePhoto, readAttachmentFile } from '../core/attachmentFile';
-import { requestBrowserGpsFix } from '../core/locationHelper';
+import { measureLocation } from '../core/locationHelper';
 import { L10n } from '../core/localization';
+import { googleZoomToCanvasZoom } from '../core/mapsConfig';
 import { useApp } from '../context/AppContext';
-import { AppRoute, GeoPoint, InfrastructureObjectEntity, MapViewport, canAccountEditObjects } from '../types/gis';
+import { AppRoute, GeoPoint, GisRegistryItem, InfrastructureObjectEntity, MapViewport, canAccountEditObjects } from '../types/gis';
 import { DataRowView, SectionCard } from '../components/CommonComponents';
-import { UzbekistanGisCanvas } from '../components/UzbekistanGisCanvas';
+import { LocationPicker } from '../components/LocationPicker';
+
+/** Two hydrants are not this close to each other; the second one is probably a repeated entry. */
+const SAME_PLACE_M = 30;
+const POOR_ACCURACY_M = 10;
+
+const closeUp = ({ lat, lon }: GeoPoint): MapViewport => ({
+  centerLat: lat,
+  centerLon: lon,
+  zoom: googleZoomToCanvasZoom(17),
+});
+
+const isNearUzbekistan = ({ lat, lon }: GeoPoint) => lat >= 37 && lat <= 45.7 && lon >= 55.9 && lon <= 73.2;
+
+/** Today in Uzbekistan as yyyy-mm-dd. */
+const localToday = () => new Date(Date.now() + 5 * 3_600_000).toISOString().slice(0, 10);
 
 export const ObjectFormScreen: React.FC<{
   objectId: string | null;
+  /** Opens at the map, to correct where the object is. */
+  atLocation?: boolean;
   onNavigate: (route: AppRoute) => void;
   onDone: (savedId: string) => void;
-}> = ({ objectId, onNavigate, onDone }) => {
+}> = ({ objectId, atLocation = false, onNavigate, onDone }) => {
   const {
     state,
     regions,
     categories,
+    mapMarkers,
     getObjectById,
     getDraft,
     saveDraft,
@@ -45,26 +65,27 @@ export const ObjectFormScreen: React.FC<{
 
   const existingObj = useMemo(() => (objectId ? getObjectById(objectId) : null), [objectId, getObjectById]);
 
-  const [step, setStep] = useState(0);
-  const [categoryId, setCategoryId] = useState<string>(categories[0]?.id ?? 'fire_hydrant');
+  const [step, setStep] = useState(atLocation ? 1 : 0);
+  const [categoryId, setCategoryId] = useState('fire_hydrant');
   // Employees write in their own region, so a new object starts there.
   const [homeRegion] = useState(
     () => regions.find((r) => r.id === state.account?.regionId) ?? regions[0]
   );
   const [regionId, setRegionId] = useState<string>(homeRegion?.id ?? 'UZ-TK');
   const [geomType, setGeomType] = useState<'Point' | 'LineString' | 'Polygon'>('Point');
-  // The point offered at first: it follows the chosen region until the user places another one.
-  const [offeredPoint, setOfferedPoint] = useState<GeoPoint>({
-    lat: homeRegion?.centerLat ?? 41.3111,
-    lon: homeRegion?.centerLon ?? 69.2797,
-  });
-  const [vertices, setVertices] = useState<GeoPoint[]>([offeredPoint]);
-  const [latInput, setLatInput] = useState(offeredPoint.lat.toFixed(5));
-  const [lonInput, setLonInput] = useState(offeredPoint.lon.toFixed(5));
+  // Empty until the user places the object: a place offered by the form would be saved as if it were real.
+  const [vertices, setVertices] = useState<GeoPoint[]>([]);
+  const [latInput, setLatInput] = useState('');
+  const [lonInput, setLonInput] = useState('');
+  /** The accuracy reached so far while GPS is measuring; null when it is not. */
+  const [measuring, setMeasuring] = useState<{ accuracyM: number | null } | null>(null);
+  const [tappedNeighbour, setTappedNeighbour] = useState<GisRegistryItem | null>(null);
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [operationalStatus, setOperationalStatus] = useState('working');
+  const [address, setAddress] = useState('');
+  // Chosen by the user: nobody may take an unchecked hydrant for a working one.
+  const [operationalStatus, setOperationalStatus] = useState('');
   const [accuracyM, setAccuracyM] = useState<number | null>(null);
   const [isPublic, setIsPublic] = useState(false);
   const [techFields, setTechFields] = useState<Record<string, string>>({});
@@ -79,8 +100,8 @@ export const ObjectFormScreen: React.FC<{
     geomType: string;
   } | null>(null);
   const [pickerViewport, setPickerViewport] = useState<MapViewport>({
-    centerLat: 41.31,
-    centerLon: 69.27,
+    centerLat: homeRegion?.centerLat ?? 41.31,
+    centerLon: homeRegion?.centerLon ?? 69.27,
     zoom: 6.5,
   });
 
@@ -103,9 +124,12 @@ export const ObjectFormScreen: React.FC<{
         if (Array.isArray(d.vertices) && d.vertices.length > 0) {
           setVertices(d.vertices as GeoPoint[]);
           const first = d.vertices[0] as GeoPoint;
-          setLatInput(first.lat.toFixed(5));
-          setLonInput(first.lon.toFixed(5));
+          setLatInput(first.lat.toFixed(6));
+          setLonInput(first.lon.toFixed(6));
+          setPickerViewport(closeUp(first));
         }
+        if (typeof d.accuracyM === 'number') setAccuracyM(d.accuracyM);
+        if (typeof d.address === 'string') setAddress(d.address);
         if (typeof d.code === 'string') setCode(d.code);
         if (typeof d.name === 'string') setName(d.name);
         if (typeof d.description === 'string') setDescription(d.description);
@@ -126,6 +150,7 @@ export const ObjectFormScreen: React.FC<{
       setCode(existingObj.code);
       setName(existingObj.name);
       setDescription(existingObj.description);
+      setAddress(existingObj.address ?? '');
       setOperationalStatus(existingObj.operationalStatus);
       setIsPublic(existingObj.sensitivity === 'public');
       setAccuracyM(existingObj.accuracyM);
@@ -145,9 +170,9 @@ export const ObjectFormScreen: React.FC<{
         setLoaded({ object: existingObj, vertices: pts, geomType: parsed.type });
         if (pts.length > 0) {
           setVertices(pts);
-          setLatInput(pts[0].lat.toFixed(5));
-          setLonInput(pts[0].lon.toFixed(5));
-          setPickerViewport({ centerLat: pts[0].lat, centerLon: pts[0].lon, zoom: 7.5 });
+          setLatInput(pts[0].lat.toFixed(6));
+          setLonInput(pts[0].lon.toFixed(6));
+          setPickerViewport(closeUp(pts[0]));
         }
       }
       const passport = parsePassport(existingObj.passportJson);
@@ -175,6 +200,27 @@ export const ObjectFormScreen: React.FC<{
     (loaded.object.lifecycle !== 'published' &&
       ['public', 'internal'].includes(loaded.object.sensitivity));
   const minVertices = geomType === 'Polygon' ? 3 : geomType === 'LineString' ? 2 : 1;
+  // A kept geometry of several parts is not drawn by the form.
+  const isPlaced = vertices.length >= minVertices || (loaded !== null && vertices === loaded.vertices);
+  const isStepComplete = (s: number) =>
+    s === 1
+      ? isPlaced
+      : s === 2
+      ? Boolean(code.trim() && name.trim() && operationalStatus)
+      : s !== 3 || !lacksMeasurementDate(categoryId, techFields);
+
+  const neighbours = useMemo(
+    () => mapMarkers.filter((m) => m.categoryId === categoryId && m.id !== objectId),
+    [mapMarkers, categoryId, objectId]
+  );
+  const place = geomType === 'Point' ? vertices[0] : undefined;
+  const closeNeighbour = useMemo(() => {
+    if (tappedNeighbour) return tappedNeighbour;
+    if (!place) return null;
+    return (
+      neighbours.find((m) => GeoUtils.distanceMeters(place, m.markerCoordinate) <= SAME_PLACE_M) ?? null
+    );
+  }, [tappedNeighbour, neighbours, place]);
 
   const handleCategoryChange = (nextId: string) => {
     setCategoryId(nextId);
@@ -229,6 +275,8 @@ export const ObjectFormScreen: React.FC<{
         name,
         description,
         operationalStatus,
+        address,
+        accuracyM,
         isPublic,
         techFields,
       })
@@ -236,35 +284,34 @@ export const ObjectFormScreen: React.FC<{
     showMessage(L10n.text(locale, 'saveDraft'));
   };
 
+  const placeVertex = (point: GeoPoint, accuracy: number | null) => {
+    setTappedNeighbour(null);
+    setAccuracyM(accuracy);
+    setLatInput(point.lat.toFixed(6));
+    setLonInput(point.lon.toFixed(6));
+    setVertices((prev) => (geomType === 'Point' ? [point] : [...prev, point]));
+  };
+
   const handleCaptureGps = async () => {
-    const fix = await requestBrowserGpsFix();
+    setMeasuring({ accuracyM: null });
+    const fix = await measureLocation((accuracy) => setMeasuring({ accuracyM: accuracy }));
+    setMeasuring(null);
     if (!fix) {
       showMessage(L10n.text(locale, 'gpsUnavailableMsg'));
       return;
     }
-    setLatInput(fix.point.lat.toFixed(5));
-    setLonInput(fix.point.lon.toFixed(5));
-    setAccuracyM(fix.accuracyMeters);
-    if (geomType === 'Point') {
-      setVertices([fix.point]);
-    } else {
-      setVertices((prev) => [...prev, fix.point]);
-    }
-    setPickerViewport({ centerLat: fix.point.lat, centerLon: fix.point.lon, zoom: 9 });
+    placeVertex(fix.point, fix.accuracyMeters);
+    setPickerViewport(closeUp(fix.point));
   };
 
   const handleAddManualPoint = () => {
-    const lat = Number(latInput);
-    const lon = Number(lonInput);
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
-    const pt = { lat, lon };
-    setAccuracyM(null);
-    if (geomType === 'Point') {
-      setVertices([pt]);
-    } else {
-      setVertices((prev) => [...prev, pt]);
+    const point = { lat: Number(latInput), lon: Number(lonInput) };
+    if (!isNearUzbekistan(point)) {
+      showMessage(L10n.text(locale, 'outsideUzbekistan'));
+      return;
     }
-    setPickerViewport((vp) => ({ ...vp, centerLat: lat, centerLon: lon }));
+    placeVertex(point, null);
+    setPickerViewport(closeUp(point));
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -289,9 +336,10 @@ export const ObjectFormScreen: React.FC<{
       showMessage(L10n.text(locale, 'objectUnavailableMsg'));
       return;
     }
-    if (vertices.length < minVertices) {
-      showMessage(L10n.text(locale, 'geometryIncompleteMsg'));
-      setStep(1);
+    const incomplete = [1, 2, 3].find((s) => !isStepComplete(s));
+    if (incomplete !== undefined) {
+      showMessage(L10n.text(locale, 'formIncomplete'));
+      setStep(incomplete);
       return;
     }
     const passport = applyPassportFields(
@@ -303,8 +351,8 @@ export const ObjectFormScreen: React.FC<{
     const res = await saveInfrastructureObject({
       existingId: refusedId ?? objectId,
       baseVersion: loaded?.object.version ?? null,
-      code: code.trim() || `FVV-${Date.now().toString().slice(-5)}`,
-      name: name.trim() || 'Infratuzilma obyekti',
+      code: code.trim(),
+      name: name.trim(),
       description: description.trim(),
       categoryId,
       regionId,
@@ -315,6 +363,7 @@ export const ObjectFormScreen: React.FC<{
       operationalStatus,
       passportJson: JSON.stringify(passport),
       accuracyM,
+      address,
       sensitivity: canClassify ? (isPublic ? 'public' : 'internal') : undefined,
       attachments,
     });
@@ -330,9 +379,6 @@ export const ObjectFormScreen: React.FC<{
     if (res.status === 'saved') showMessage(`${L10n.text(locale, 'save')}: ${code.trim()}`);
     onDone(res.objectId);
   };
-
-  const canProceed =
-    step === 1 ? vertices.length >= minVertices : step !== 2 || (code.trim().length > 0 && name.trim().length > 0);
 
   return (
     <div className="max-w-3xl mx-auto p-4 sm:p-6 space-y-4">
@@ -400,15 +446,8 @@ export const ObjectFormScreen: React.FC<{
                 onChange={(e) => {
                   setRegionId(e.target.value);
                   const reg = regions.find((r) => r.id === e.target.value);
-                  if (reg) {
+                  if (reg && vertices.length === 0) {
                     setPickerViewport({ centerLat: reg.centerLat, centerLon: reg.centerLon, zoom: 5.5 });
-                    if (vertices.length === 1 && vertices[0] === offeredPoint) {
-                      const center = { lat: reg.centerLat, lon: reg.centerLon };
-                      setOfferedPoint(center);
-                      setVertices([center]);
-                      setLatInput(center.lat.toFixed(5));
-                      setLonInput(center.lon.toFixed(5));
-                    }
                   }
                 }}
                 data-testid="form_region_select"
@@ -474,44 +513,61 @@ export const ObjectFormScreen: React.FC<{
 
               <button
                 type="button"
-                onClick={handleCaptureGps}
-                className="ml-auto px-3.5 py-2 rounded-xl bg-[var(--primary-container)] text-[var(--on-primary-container)] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                onClick={() => void handleCaptureGps()}
+                disabled={measuring !== null}
+                data-testid="form_gps_button"
+                className="ml-auto h-11 px-4 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
               >
-                <LocateFixed className="w-3.5 h-3.5" />
+                <LocateFixed className="w-4 h-4" />
                 <span>{L10n.text(locale, 'gps')}</span>
               </button>
             </div>
 
-            <div className="h-64 rounded-2xl overflow-hidden border border-[var(--outline)]/60 relative">
-              <UzbekistanGisCanvas
-                markers={[]}
-                regions={regions}
-                localeCode={locale}
-                darkTheme={state.darkTheme}
-                viewport={pickerViewport}
-                onViewportChange={setPickerViewport}
-                measurePoints={geomType !== 'Point' ? vertices : []}
-                routePoints={[]}
-                routeIsWarning={false}
-                userLocation={null}
-                emergencyPin={vertices[0] ?? null}
-                downloadPreviewBounds={null}
-                savedAreaBounds={[]}
-                selectedObjectId={null}
-                onMarkerTap={() => {}}
-                onClusterTap={() => {}}
-                onMapTap={(pt) => {
-                  setAccuracyM(null);
-                  setLatInput(pt.lat.toFixed(5));
-                  setLonInput(pt.lon.toFixed(5));
-                  if (geomType === 'Point') {
-                    setVertices([pt]);
-                  } else {
-                    setVertices((prev) => [...prev, pt]);
+            <p data-testid="form_location_hint" className="text-xs font-semibold text-[var(--ink)]">
+              {measuring
+                ? `${L10n.text(locale, 'measuringLocation')}${
+                    measuring.accuracyM === null ? '' : ` ±${Math.round(measuring.accuracyM)} m`
+                  }`
+                : accuracyM !== null && isPlaced
+                ? `GPS: ±${Math.round(accuracyM)} m. ${
+                    accuracyM > POOR_ACCURACY_M ? L10n.text(locale, 'gpsInaccurate') : ''
+                  }`
+                : L10n.text(locale, 'placeOnMap')}
+            </p>
+
+            <LocationPicker
+              vertices={vertices}
+              isPoint={geomType === 'Point'}
+              neighbours={neighbours}
+              viewport={pickerViewport}
+              onViewportChange={setPickerViewport}
+              onPick={(point) => placeVertex(point, null)}
+              onNeighbourTap={setTappedNeighbour}
+            />
+
+            {closeNeighbour && (
+              <div
+                data-testid="form_close_neighbour"
+                className="rounded-xl bg-[var(--tertiary-container)] text-[var(--on-tertiary-container)] p-3 flex items-center gap-3"
+              >
+                <p className="text-xs font-semibold flex-1 min-w-0">
+                  {L10n.text(locale, 'alreadyRegistered')}:{' '}
+                  {[closeNeighbour.code, closeNeighbour.name].filter(Boolean).join(' · ')}
+                  {place &&
+                    ` (${Math.round(GeoUtils.distanceMeters(place, closeNeighbour.markerCoordinate))} m)`}
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onNavigate({ name: 'objectForm', objectId: closeNeighbour.id, atLocation: true })
                   }
-                }}
-              />
-            </div>
+                  data-testid="form_edit_neighbour"
+                  className="shrink-0 h-10 px-3 rounded-xl border border-current text-xs font-bold cursor-pointer"
+                >
+                  {L10n.text(locale, 'editExisting')}
+                </button>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
               <div>
@@ -520,7 +576,8 @@ export const ObjectFormScreen: React.FC<{
                 </label>
                 <input
                   type="number"
-                  step="0.0001"
+                  step="any"
+                  data-testid="form_lat_input"
                   value={latInput}
                   onChange={(e) => setLatInput(e.target.value)}
                   className="w-full h-10 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3 text-sm font-mono text-[var(--ink)]"
@@ -532,7 +589,8 @@ export const ObjectFormScreen: React.FC<{
                 </label>
                 <input
                   type="number"
-                  step="0.0001"
+                  step="any"
+                  data-testid="form_lon_input"
                   value={lonInput}
                   onChange={(e) => setLonInput(e.target.value)}
                   className="w-full h-10 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3 text-sm font-mono text-[var(--ink)]"
@@ -557,7 +615,7 @@ export const ObjectFormScreen: React.FC<{
                     className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-[var(--surface-elevated)]/55 text-xs font-mono text-[var(--ink)]"
                   >
                     <span>
-                      #{idx + 1}: {v.lat.toFixed(5)}°, {v.lon.toFixed(5)}°
+                      #{idx + 1}: {v.lat.toFixed(6)}°, {v.lon.toFixed(6)}°
                     </span>
                     {vertices.length > 1 && (
                       <button
@@ -608,6 +666,20 @@ export const ObjectFormScreen: React.FC<{
 
             <div>
               <label className="block text-xs font-semibold text-[var(--ink-muted)] mb-1">
+                {L10n.text(locale, 'address')}
+              </label>
+              <input
+                type="text"
+                maxLength={400}
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                data-testid="form_address_input"
+                className="w-full h-11 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3.5 text-sm text-[var(--ink)]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[var(--ink-muted)] mb-1">
                 {L10n.text(locale, 'description')}
               </label>
               <textarea
@@ -621,7 +693,7 @@ export const ObjectFormScreen: React.FC<{
 
             <div>
               <label className="block text-xs font-semibold text-[var(--ink-muted)] mb-1.5">
-                {L10n.text(locale, 'status')}
+                {L10n.text(locale, 'status')} *
               </label>
               <div className="flex flex-wrap gap-2">
                 {['working', 'faulty', 'under_maintenance', 'temporarily_unavailable', 'unknown'].map(
@@ -630,6 +702,7 @@ export const ObjectFormScreen: React.FC<{
                       key={st}
                       type="button"
                       onClick={() => setOperationalStatus(st)}
+                      data-testid={`form_status_${st}`}
                       className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
                         operationalStatus === st
                           ? 'bg-[var(--primary)] text-[var(--on-primary)] border-[var(--primary)]'
@@ -649,23 +722,57 @@ export const ObjectFormScreen: React.FC<{
       {step === 3 && (
         <SectionCard title={L10n.text(locale, 'technicalPassport')}>
           <div className="space-y-3">
+            {!isStepComplete(3) && (
+              <p data-testid="form_measurement_hint" className="text-xs font-semibold text-[var(--error)]">
+                {L10n.text(locale, 'measurementNeedsDate')}
+              </p>
+            )}
             {activeTechFieldDefs.map((field) => (
               <div key={field.key}>
                 <label className="block text-xs font-semibold text-[var(--ink-muted)] mb-1">
                   {L10n.pick(locale, field.labelUz, field.labelRu, field.labelEn)}
                 </label>
-                <input
-                  type={field.kind === 'datetime' ? 'date' : field.kind}
-                  min={field.kind === 'number' ? 0 : undefined}
-                  step={field.kind === 'number' ? 'any' : undefined}
-                  data-testid={`form_passport_${field.key}`}
-                  value={techFields[field.key] ?? ''}
-                  placeholder={field.placeholder ?? ''}
-                  onChange={(e) =>
-                    setTechFields((prev) => ({ ...prev, [field.key]: e.target.value }))
-                  }
-                  className="w-full h-11 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3.5 text-sm text-[var(--ink)]"
-                />
+                {field.options ? (
+                  <select
+                    data-testid={`form_passport_${field.key}`}
+                    value={techFields[field.key] ?? ''}
+                    onChange={(e) =>
+                      setTechFields((prev) => ({ ...prev, [field.key]: e.target.value }))
+                    }
+                    className="w-full h-11 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3 text-sm text-[var(--ink)]"
+                  >
+                    <option value="">—</option>
+                    {field.options.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {L10n.pick(locale, o.labelUz, o.labelRu, o.labelEn)}
+                      </option>
+                    ))}
+                    {/* A value written before there were choices stays as it is. */}
+                    {techFields[field.key] &&
+                      !field.options.some((o) => o.value === techFields[field.key]) && (
+                        <option value={techFields[field.key]}>{techFields[field.key]}</option>
+                      )}
+                  </select>
+                ) : (
+                  <input
+                    type={field.kind === 'datetime' ? 'date' : field.kind}
+                    max={field.key === 'measurement_date' ? localToday() : undefined}
+                    min={field.kind === 'number' ? 0 : undefined}
+                    step={field.kind === 'number' ? 'any' : undefined}
+                    data-testid={`form_passport_${field.key}`}
+                    value={techFields[field.key] ?? ''}
+                    placeholder={field.placeholder ?? ''}
+                    onChange={(e) =>
+                      setTechFields((prev) => ({ ...prev, [field.key]: e.target.value }))
+                    }
+                    className="w-full h-11 rounded-xl border border-[var(--outline)] bg-[var(--bg)] px-3.5 text-sm text-[var(--ink)]"
+                  />
+                )}
+                {field.key.endsWith('_kpa') && Number(techFields[field.key]) > 0 && (
+                  <p className="mt-1 text-xs text-[var(--ink-muted)] tabular-nums">
+                    = {(Number(techFields[field.key]) / 100).toFixed(2)} bar
+                  </p>
+                )}
               </div>
             ))}
           </div>
@@ -753,10 +860,17 @@ export const ObjectFormScreen: React.FC<{
                   : regionId
               }
             />
-            <DataRowView label={L10n.text(locale, 'status')} value={L10n.text(locale, operationalStatus)} />
+            <DataRowView label={L10n.text(locale, 'status')} value={operationalStatus ? L10n.text(locale, operationalStatus) : '—'} />
+            <DataRowView label={L10n.text(locale, 'address')} value={address || '—'} />
             <DataRowView
               label={L10n.text(locale, 'geometry')}
-              value={`${geomType} (${vertices.length})`}
+              value={
+                geomType === 'Point' && vertices[0]
+                  ? `${vertices[0].lat.toFixed(6)}, ${vertices[0].lon.toFixed(6)}${
+                      accuracyM === null ? '' : ` (±${Math.round(accuracyM)} m)`
+                    }`
+                  : `${geomType} (${vertices.length})`
+              }
               mono
             />
             <DataRowView label={L10n.text(locale, 'attachments')} value={attachments.length} mono />
@@ -777,7 +891,7 @@ export const ObjectFormScreen: React.FC<{
         {step < 5 ? (
           <button
             type="button"
-            disabled={!canProceed}
+            disabled={!isStepComplete(step)}
             onClick={() => setStep(step + 1)}
             data-testid="form_next_step_button"
             className="h-12 px-6 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-sm font-bold inline-flex items-center gap-2 hover:opacity-95 cursor-pointer disabled:opacity-45"

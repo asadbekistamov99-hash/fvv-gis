@@ -1,10 +1,15 @@
+import { AppLocale } from '../types/gis';
+import { L10n } from './localization';
+
 export interface PassportFieldDef {
   key: string;
-  kind: 'number' | 'text' | 'date' | 'datetime';
+  kind: 'number' | 'text' | 'date' | 'datetime' | 'select';
   labelUz: string;
   labelRu: string;
   labelEn: string;
   placeholder?: string;
+  /** The choices of a 'select' field. */
+  options?: { value: string; labelUz: string; labelRu: string; labelEn: string }[];
 }
 
 const f = (
@@ -27,11 +32,38 @@ const COMMON = [
   f('installation_date', 'date', 'O‘rnatilgan sana', 'Дата установки', 'Installation date'),
   f('notes', 'text', 'Izoh', 'Примечание', 'Notes'),
 ];
-const HYDRANT = [
+/** The value the server keeps for a hydrant that a fire engine cannot get to. */
+export const ACCESS_BLOCKED = 'blocked';
+const option = (value: string, labelUz: string, labelRu: string, labelEn: string) => ({
+  value,
+  labelUz,
+  labelRu,
+  labelEn,
+});
+const HYDRANT: PassportFieldDef[] = [
+  {
+    ...f('installation_type', 'select', 'O‘rnatilishi', 'Установка', 'Installation'),
+    options: [
+      option('underground', 'Yer osti', 'Подземный', 'Underground'),
+      option('above_ground', 'Yer usti', 'Надземный', 'Above ground'),
+    ],
+  },
+  f('hydrant_type', 'text', 'Gidrant turi yoki markasi', 'Тип или марка гидранта', 'Hydrant type or model'),
+  {
+    ...f('accessibility_status', 'select', 'Yong‘in mashinasi bora oladimi', 'Подъезд для пожарной машины', 'Fire engine access'),
+    options: [
+      option('accessible', 'Ha, bemalol', 'Свободный', 'Clear'),
+      option('restricted', 'Qiyin', 'Затруднён', 'Difficult'),
+      option(ACCESS_BLOCKED, 'Yo‘q, to‘silgan', 'Перекрыт', 'Blocked'),
+    ],
+  },
+  f('visible_condition', 'text', 'Tashqi ko‘rinishi (qopqoq, zang, sizish)', 'Внешнее состояние (крышка, ржавчина, течь)', 'Visible condition (cover, rust, leaks)'),
+  f('nominal_pressure_kpa', 'number', 'Tarmoqdagi me’yoriy bosim (kPa)', 'Номинальное давление сети (кПа)', 'Nominal network pressure (kPa)', '400'),
   f('measured_pressure_kpa', 'number', 'O‘lchangan bosim (kPa)', 'Измеренное давление (кПа)', 'Measured pressure (kPa)', '420'),
   f('flow_lps', 'number', 'Suv sarfi (L/s)', 'Расход воды (л/с)', 'Water flow (L/s)', '28'),
   f('measurement_date', 'datetime', 'O‘lchov sanasi', 'Дата измерения', 'Measurement date'),
   f('connection_diameter_mm', 'number', 'Ulanish diametri (mm)', 'Диаметр подключения (мм)', 'Connection diameter (mm)', '100'),
+  f('measurement_method', 'text', 'O‘lchash usuli yoki asbobi', 'Метод или прибор измерения', 'Measuring method or device'),
 ];
 const WATER = [DIAMETER, LENGTH, DEPTH, PRESSURE];
 const STORAGE = [
@@ -92,6 +124,23 @@ export function parsePassport(json: string): Record<string, unknown> {
 export function passportFieldText(field: PassportFieldDef, value: unknown): string {
   if (value === null || value === undefined) return '';
   return field.kind === 'datetime' ? String(value).slice(0, 10) : String(value);
+}
+
+/** The value as people read it, with the chosen option in their language. */
+export function passportFieldDisplay(locale: AppLocale, field: PassportFieldDef, value: unknown): string {
+  const text = passportFieldText(field, value);
+  const chosen = field.options?.find((o) => o.value === text);
+  return chosen ? L10n.pick(locale, chosen.labelUz, chosen.labelRu, chosen.labelEn) : text;
+}
+
+/** The server refuses a measured value whose date is unknown. */
+export function lacksMeasurementDate(categoryId: string, texts: Record<string, string>): boolean {
+  const filled = (key: string) => Boolean(texts[key]?.trim());
+  return (
+    categoryId === 'fire_hydrant' &&
+    (filled('measured_pressure_kpa') || filled('flow_lps')) &&
+    !filled('measurement_date')
+  );
 }
 
 /** Applies the form's text to a passport, leaving values the form did not change exactly as they were. */

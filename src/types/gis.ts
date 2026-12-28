@@ -145,6 +145,8 @@ export interface InfrastructureObjectEntity {
   lifecycle: string;
   sensitivity: string;
   version: number;
+  /** Absent for citizens and in copies saved before addresses were shown. */
+  address?: string;
   passportJson: string;
   accuracyM: number | null;
   updatedAt: string;
@@ -369,7 +371,7 @@ export type AppRoute =
   | { name: 'home' }
   | { name: 'map'; findHydrant?: boolean }
   | { name: 'registry' }
-  | { name: 'objectForm'; objectId: string | null }
+  | { name: 'objectForm'; objectId: string | null; atLocation?: boolean }
   | { name: 'passport'; objectId: string }
   | { name: 'report' }
   | { name: 'myReports' }

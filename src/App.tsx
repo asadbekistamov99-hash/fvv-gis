@@ -218,6 +218,7 @@ export const App: React.FC = () => {
           <ObjectFormScreen
             key={currentRoute.objectId ?? 'new-object'}
             objectId={currentRoute.objectId}
+            atLocation={currentRoute.atLocation}
             onNavigate={navigateTo}
             onDone={(savedId) => navigateTo({ name: 'passport', objectId: savedId })}
           />
