@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  ClipboardList,
   Edit3,
   Globe,
   LogIn,
@@ -11,7 +12,7 @@ import {
 } from 'lucide-react';
 import { APP_LOCALES, L10n } from '../core/localization';
 import { useApp } from '../context/AppContext';
-import { AppRoute } from '../types/gis';
+import { AppRoute, canAccountManageReports } from '../types/gis';
 import { BrandLogo } from '../components/BrandLogo';
 import {
   ConfirmDialog,
@@ -151,6 +152,18 @@ export const ProfileScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> 
 
       {/* Operational Tools Links */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {canAccountManageReports(state.account) && (
+          <button
+            type="button"
+            onClick={() => onNavigate({ name: 'manageReports' })}
+            data-testid="profile_manage_reports"
+            className="h-12 px-4 rounded-2xl bg-[var(--surface)] border border-[var(--outline)]/60 text-sm font-bold text-[var(--ink)] flex items-center justify-center gap-2 hover:bg-[var(--surface-elevated)] cursor-pointer"
+          >
+            <ClipboardList className="w-4 h-4 text-[var(--primary)]" />
+            <span>{L10n.text(locale, 'adminReportsTriage')}</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => onNavigate({ name: 'routes' })}

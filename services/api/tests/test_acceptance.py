@@ -419,7 +419,7 @@ def test_repeated_inspection_is_recorded_once_with_its_inspector(client, db):
 
 def test_route_decisions_reach_the_requester(client, db, monkeypatch):
     import httpx
-    from app.api import routes
+    from app.services import routing as routes
 
     answer = {"code": "Ok", "routes": [{"distance": 1200.5, "duration": 180.2,
               "geometry": {"type": "LineString", "coordinates": [[69.24, 41.29], [69.2, 41.3]]},
@@ -451,6 +451,34 @@ def test_route_decisions_reach_the_requester(client, db, monkeypatch):
     notices = client.get("/api/v1/notifications", headers=requester).json()["items"]
     titles = {row["title"] for row in notices if row["target_id"] == route["id"]}
     assert titles == {"Marshrut tasdiqlandi", "Marshrut bekor qilindi"}
+
+
+def test_map_directions_follow_the_road_service_or_say_it_is_unavailable(client, monkeypatch):
+    import httpx
+    from app.services import routing
+
+    asked = []
+    answer = {"code": "Ok", "routes": [{"distance": 900, "duration": 90,
+              "geometry": {"type": "LineString", "coordinates": [[69.24, 41.29], [69.2, 41.3]]}, "legs": [{"steps": []}]}]}
+
+    def respond(request):
+        asked.append(request.url.path)
+        return httpx.Response(200, json=answer)
+
+    real_client = httpx.Client
+    monkeypatch.setattr(routing.httpx, "Client", lambda **kwargs: real_client(transport=httpx.MockTransport(respond)))
+    body = {"origin": {"lat": 41.29, "lon": 69.24}, "destination": {"lat": 41.3, "lon": 69.2}}
+    route = client.post("/api/v1/public/directions", json=body).json()
+    assert (route["distance_m"], route["geometry"]["type"]) == (900, "LineString")
+    assert asked == ["/route/v1/driving/69.24,41.29;69.2,41.3"]
+    abroad = {**body, "destination": {"lat": 48.85, "lon": 2.35}}
+    assert client.post("/api/v1/public/directions", json=abroad).status_code == 422
+    answer["code"] = "NoSegment"
+    far = client.post("/api/v1/public/directions", json=body)
+    assert (far.status_code, far.json()["detail"]["code"]) == (422, "NO_ROAD")
+    answer["code"] = "InvalidQuery"
+    refused = client.post("/api/v1/public/directions", json=body)
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (503, "ROUTING_UNAVAILABLE")
 
 
 def test_citizens_can_only_track_their_own_reports(client, db):
@@ -823,3 +851,48 @@ def test_blank_optional_retention_environment_values_are_unconfigured(monkeypatc
     assert config.audit_retention_days is None
     assert config.backup_retention_days is None
     assert config.live_policy_ready is False
+
+
+def test_region_boundaries_are_stored_only_when_usable(db):
+    from app.cli import import_regions
+    from app.models import Region
+
+    def collection(code, west):
+        ring = [[west, 41], [west + 1, 41], [west + 1, 42], [west, 42], [west, 41]]
+        return {"type": "FeatureCollection", "features": [
+            {"type": "Feature", "id": code, "properties": {}, "geometry": {"type": "Polygon", "coordinates": [ring]}}]}
+
+    for wrong in (collection("KZ-ALM", 69), collection("UZ-TK", 10)):
+        with pytest.raises(ValueError):
+            import_regions(db, wrong, "QA boundaries")
+    with pytest.raises(ValueError):
+        import_regions(db, collection("UZ-TK", 69), "unknown")
+    region = db.get(Region, "UZ-TK")
+    before = region.geometry, region.source
+    try:
+        result = import_regions(db, collection("UZ-TK", 69), "QA boundaries")
+        assert result["regions"] == ["UZ-TK"] and "UZ-AN" in result["without_boundary"]
+        assert region.geometry["type"] == "Polygon" and region.source == "QA boundaries"
+    finally:
+        region.geometry, region.source = before
+        db.commit()
+
+
+def test_a_failed_recurring_job_does_not_stop_the_others(monkeypatch):
+    from app import worker
+
+    calls = []
+
+    def fail():
+        raise RuntimeError("synthetic")
+
+    def stop(_seconds):
+        raise KeyboardInterrupt
+
+    fail.__name__ = "expire_auth_challenges"
+    monkeypatch.setattr(worker, "expire_auth_challenges", fail)
+    monkeypatch.setattr(worker, "flush_retention_deletions", lambda: calls.append("flush"))
+    monkeypatch.setattr(worker.time, "sleep", stop)
+    with pytest.raises(KeyboardInterrupt):
+        worker.maintain()
+    assert calls == ["flush"]

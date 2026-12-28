@@ -19,15 +19,9 @@ import {
   TrainFront,
   X,
 } from 'lucide-react';
-import {
-  ACCESSIBILITY_STATUS_LABEL_KEY,
-  EMERGENCY_VEHICLE_PROFILES,
-  EmergencyPathfinder,
-  EmergencyVehicleProfile,
-} from '../core/emergencyPathfinder';
 import { GeoUtils, localizedCategoryName, localizedRegionName } from '../core/geoUtils';
 import { LocationFix, requestBrowserGpsFix } from '../core/locationHelper';
-import { L10n } from '../core/localization';
+import { L10n, apiErrorText } from '../core/localization';
 import {
   OfflineAreaRecord,
   OfflineTileEstimator,
@@ -35,7 +29,7 @@ import {
   TileDetailPreset,
   boundsCenter,
 } from '../core/offlineMapManager';
-import { buildStreetViewForPoint, trafficColorHex } from '../data/mapLayersData';
+import { RoadDirections, hazardsAlong, loadDirections } from '../data/directionsApi';
 import { getGoogleMapsApiKey, googleZoomToCanvasZoom } from '../core/mapsConfig';
 import { useApp } from '../context/AppContext';
 import {
@@ -48,7 +42,6 @@ import {
   MapViewport,
   MarkerCluster,
   RegistryCategoryGroup,
-  StreetViewPanorama,
 } from '../types/gis';
 import {
   CategoryIcon,
@@ -65,7 +58,6 @@ import { MapLayersStrip } from '../components/MapLayersStrip';
 import { MapSearchOverlay } from '../components/MapSearchOverlay';
 import { PathfindingSheet } from '../components/PathfindingSheet';
 import { RegistryMarkerDetailSheet } from '../components/RegistryMarkerDetailSheet';
-import { StreetViewDock } from '../components/StreetViewDock';
 import { StreetViewModal } from '../components/StreetViewModal';
 
 const ALL_GROUPS: RegistryCategoryGroup[] = ['INFRASTRUCTURE', 'HAZARDS', 'EQUIPMENT'];
@@ -84,7 +76,6 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
     mapMarkers,
     syncQueue,
     savedOfflineAreas,
-    creatingOfflineArea,
     submitReport,
     startOfflineAreaDownload,
     toggleOfflineAreaPauseResume,
@@ -109,9 +100,11 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
   const [layersStripOpen, setLayersStripOpen] = useState(true);
   const [baseMapType, setBaseMapType] = useState<BaseMapType>('satellite');
   const [activeDetails, setActiveDetails] = useState<Set<MapDetailLayer>>(
-    () => new Set<MapDetailLayer>(['traffic'])
+    () => new Set<MapDetailLayer>()
   );
-  const [activeStreetViewPano, setActiveStreetViewPano] = useState<StreetViewPanorama | null>(null);
+  const [streetViewPoint, setStreetViewPoint] = useState<GeoPoint | null>(null);
+  /** Live traffic and street panoramas exist only in Google Maps. */
+  const hasGoogleMap = !state.isEffectiveOffline && Boolean(getGoogleMapsApiKey());
   const [sdkModalOpen, setSdkModalOpen] = useState(false);
 
   // GPS tracking & Location
@@ -130,14 +123,12 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
   const [emergencyPinFix, setEmergencyPinFix] = useState<LocationFix | null>(null);
   const [submittingEmergency, setSubmittingEmergency] = useState(false);
 
-  // A* Pathfinding
+  // Road directions to a registered object
   const [pathfindingOpen, setPathfindingOpen] = useState(false);
   const [routeOrigin, setRouteOrigin] = useState<GeoPoint | null>(null);
   const [routeDestination, setRouteDestination] = useState<GisRegistryItem | null>(null);
-  const [selectedProfile, setSelectedProfile] = useState<EmergencyVehicleProfile>(
-    EMERGENCY_VEHICLE_PROFILES[0]
-  );
-  const [avoidFaultyHazards, setAvoidFaultyHazards] = useState(true);
+  const [directions, setDirections] = useState<RoadDirections | null>(null);
+  const [directionsError, setDirectionsError] = useState<string | null>(null);
   const [showRouteOnMap, setShowRouteOnMap] = useState(false);
 
   // Offline Download Area Sheet
@@ -203,24 +194,39 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
     [syncQueue]
   );
 
-  const calculatedPath = useMemo(() => {
-    const origin = routeOrigin ?? userLocation;
-    if (!origin || !routeDestination) return null;
-    return EmergencyPathfinder.calculateShortestPath(
-      origin,
-      routeDestination,
-      mapMarkers,
-      selectedProfile,
-      avoidFaultyHazards
-    );
-  }, [routeOrigin, userLocation, routeDestination, selectedProfile, mapMarkers, avoidFaultyHazards]);
+  const routeStart = routeOrigin ?? userLocation;
+  // Opening the sheet of a drawn route, or drawing the route of an open sheet, must not ask again.
+  const wantsDirections = pathfindingOpen || showRouteOnMap;
+  useEffect(() => {
+    setDirections(null);
+    setDirectionsError(null);
+    if (!wantsDirections) return;
+    if (!routeStart || !routeDestination) return;
+    if (state.isEffectiveOffline) {
+      setDirectionsError(L10n.text(locale, 'directionsNeedNetworkMsg'));
+      return;
+    }
+    let current = true;
+    loadDirections(routeStart, routeDestination.markerCoordinate)
+      .then((result) => current && setDirections(result))
+      .catch((error: unknown) => current && setDirectionsError(apiErrorText(locale, error)));
+    return () => {
+      current = false;
+    };
+  }, [locale, routeStart, routeDestination, state.isEffectiveOffline, wantsDirections]);
 
-  const activeRoutePoints = useMemo(() => {
-    if (!showRouteOnMap || !calculatedPath) return [];
-    return calculatedPath.pathPoints;
-  }, [showRouteOnMap, calculatedPath]);
+  const activeRoutePoints = useMemo(
+    () => (showRouteOnMap && directions ? directions.points : []),
+    [showRouteOnMap, directions]
+  );
 
-  const activeRouteWarning = calculatedPath?.accessibilityStatus !== 'FULLY_ACCESSIBLE';
+  const routeHazards = useMemo(
+    () =>
+      directions && routeDestination
+        ? hazardsAlong(directions.points, mapMarkers, routeDestination.id)
+        : [],
+    [directions, mapMarkers, routeDestination]
+  );
 
   const measureDistanceTotal = useMemo(() => {
     let total = 0;
@@ -357,7 +363,7 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
         emergencyPin={emergencyPin}
         emergencyModeActive={emergencyMode}
         activeRoutePoints={activeRoutePoints}
-        activeRouteWarning={activeRouteWarning}
+        activeRouteWarning={routeHazards.length > 0}
         downloadPreviewBounds={downloadOpen ? previewBounds : null}
         savedAreaBounds={savedAreaBounds}
         hasCachedOfflineAreas={hasCachedOfflineAreas}
@@ -386,35 +392,10 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
           setEmergencyMode(true);
           setEmergencyPin(pt);
         }}
-        onTrafficCorridorTap={(corr) => {
-          const title =
-            locale === 'ru' ? corr.nameRu : locale === 'en' ? corr.nameEn : corr.nameUz;
-          const levelKey =
-            corr.level === 'free'
-              ? 'trafficFree'
-              : corr.level === 'moderate'
-              ? 'trafficModerate'
-              : corr.level === 'heavy'
-              ? 'trafficHeavy'
-              : 'trafficJam';
-          showMessage(
-            `${title} · ${L10n.text(locale, levelKey)} (${corr.speedKmh} km/h)`
-          );
-        }}
-        onTransitStopTap={(st) => {
-          const title = locale === 'ru' ? st.nameRu : locale === 'en' ? st.nameEn : st.nameUz;
-          const modeKey =
-            st.mode === 'metro'
-              ? 'metroStation'
-              : st.mode === 'rail'
-              ? 'railStation'
-              : 'busHub';
-          showMessage(`${L10n.text(locale, modeKey)}: ${title}`);
-        }}
-        onStreetViewTap={(pt) => {
-          const pano = buildStreetViewForPoint(pt);
-          setActiveStreetViewPano(pano);
-        }}
+        onTransitStopTap={(name, kind) =>
+          showMessage(`${L10n.text(locale, kind === 'rail' ? 'railStation' : 'busHub')}: ${name}`)
+        }
+        onStreetViewTap={setStreetViewPoint}
         onSdkBadgeClick={() => setSdkModalOpen(true)}
       />
 
@@ -623,6 +604,7 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
             locale={locale}
             baseMapType={baseMapType}
             activeDetails={activeDetails}
+            hasTraffic={hasGoogleMap}
             onToggleDetail={handleToggleDetailLayer}
             onOpenMore={() => setLayersModalOpen(true)}
           />
@@ -630,19 +612,13 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
       )}
 
       {/* Active Traffic Legend Pill when Traffic layer is enabled */}
-      {activeDetails.has('traffic') && (
-        <>
+      {hasGoogleMap && activeDetails.has('traffic') && (
           <div
             data-testid="map_traffic_legend"
             className="hidden xl:inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-xl bg-[var(--surface)]/95 border border-[var(--outline)]/45 shadow-lg text-[11px] font-bold text-[var(--ink)] absolute bottom-3.5 left-1/2 -translate-x-1/2 z-10"
           >
             <span>
-              {L10n.text(
-                locale,
-                !state.isEffectiveOffline && getGoogleMapsApiKey()
-                  ? 'liveTrafficLabel'
-                  : 'demoTrafficLabel'
-              )}
+              {L10n.text(locale, 'liveTrafficLabel')}
             </span>
             <span className="h-3 w-px bg-[var(--outline)]/45" />
             <span className="text-[10px] text-[var(--ink-muted)] font-semibold">
@@ -658,38 +634,11 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
               {L10n.text(locale, 'trafficSlow')}
             </span>
           </div>
-
-          <div
-            className="hidden sm:inline-flex xl:hidden items-center gap-2 px-3 py-1.5 rounded-xl bg-[var(--surface)]/92 border border-[var(--outline)]/45 shadow-md text-[11px] font-bold text-[var(--ink)] absolute top-[106px] right-16 z-10"
-          >
-            <span className="inline-flex items-center gap-1">
-              <span
-                className="w-2.5 h-2.5 rounded-full"
-                style={{ backgroundColor: trafficColorHex('free') }}
-              />
-              {L10n.text(locale, 'trafficFree')}
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span
-                className="w-2.5 h-2.5 rounded-full"
-                style={{ backgroundColor: trafficColorHex('moderate') }}
-              />
-              {L10n.text(locale, 'trafficModerate')}
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span
-                className="w-2.5 h-2.5 rounded-full"
-                style={{ backgroundColor: trafficColorHex('heavy') }}
-              />
-              {L10n.text(locale, 'trafficHeavy')}
-            </span>
-          </div>
-        </>
       )}
 
       {/* Bottom-left stacked HUD badges */}
       <div className="absolute bottom-3.5 left-3.5 z-10 flex flex-col gap-2 items-start max-w-[calc(100%-9.5rem)]">
-        {showRouteOnMap && calculatedPath && (
+        {showRouteOnMap && directions && (
           <button
             type="button"
             onClick={() => setPathfindingOpen(true)}
@@ -698,9 +647,8 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
           >
             <Navigation className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">
-              {formatDistanceMeters(calculatedPath.totalDistanceMeters)} ·{' '}
-              {calculatedPath.estimatedMinutes} {L10n.text(locale, 'etaMinutes')} ·{' '}
-              {L10n.text(locale, ACCESSIBILITY_STATUS_LABEL_KEY[calculatedPath.accessibilityStatus])}
+              {formatDistanceMeters(directions.distanceM)} ·{' '}
+              {Math.max(1, Math.round(directions.durationS / 60))} {L10n.text(locale, 'etaMinutes')}
             </span>
           </button>
         )}
@@ -741,24 +689,6 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
             </>
           )}
         </button>
-      </div>
-
-      {/* Bottom-right Street View Pegman Dock (above Add FAB) */}
-      <div className="absolute bottom-[70px] right-3.5 z-10">
-        <StreetViewDock
-          locale={locale}
-          viewportCenter={{ lat: viewport.centerLat, lon: viewport.centerLon }}
-          streetViewActive={activeDetails.has('streetView')}
-          onToggleStreetViewMode={() => handleToggleDetailLayer('streetView')}
-          onSelectPanorama={(pano) => {
-            setViewport((vp) => ({
-              centerLat: pano.point.lat,
-              centerLon: pano.point.lon,
-              zoom: Math.max(vp.zoom, googleZoomToCanvasZoom(15)),
-            }));
-            setActiveStreetViewPano(pano);
-          }}
-        />
       </div>
 
       {/* Bottom-right Add Registry Item FAB */}
@@ -852,12 +782,11 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
           originLocation={routeOrigin ?? userLocation}
           destinationMarker={routeDestination}
           availableMarkers={filteredMarkers}
-          selectedProfile={selectedProfile}
-          avoidFaultyHazards={avoidFaultyHazards}
-          pathResult={calculatedPath}
+          directions={directions}
+          hazards={routeHazards}
+          loading={Boolean(routeStart && routeDestination && !directions && !directionsError)}
+          error={directionsError}
           onSelectDestination={(m) => setRouteDestination(m)}
-          onSelectProfile={(p) => setSelectedProfile(p)}
-          onToggleAvoidHazards={(v) => setAvoidFaultyHazards(v)}
           onRequestGpsFix={() => {
             void handleCaptureGps(false).then((fix) => {
               if (fix) setRouteOrigin(fix.point);
@@ -870,8 +799,8 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
           onShowOnMap={() => {
             setShowRouteOnMap(true);
             setPathfindingOpen(false);
-            if (calculatedPath?.pathPoints[0]) {
-              const p0 = calculatedPath.pathPoints[0];
+            if (directions?.points[0]) {
+              const p0 = directions.points[0];
               setViewport({
                 centerLat: p0.lat,
                 centerLon: p0.lon,
@@ -889,7 +818,6 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
           regions={regions}
           currentViewport={viewport}
           savedAreas={savedOfflineAreas}
-          creatingDownload={creatingOfflineArea}
           selectedAreaMode={downloadMode}
           selectedRegionId={downloadRegionId}
           selectedPreset={downloadPreset}
@@ -903,7 +831,6 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
               bounds: previewBounds,
               minZoom: downloadPreset.minZoom,
               maxZoom: downloadPreset.maxZoom,
-              onComplete: () => {},
             });
           }}
           onTogglePauseResume={toggleOfflineAreaPauseResume}
@@ -1023,7 +950,9 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
                   { id: 'cycling' as MapDetailLayer, key: 'layerCycling' },
                   { id: 'streetView' as MapDetailLayer, key: 'layerStreetView' },
                 ]
-              ).map((det) => {
+              )
+                .filter((det) => hasGoogleMap || !['traffic', 'streetView'].includes(det.id))
+                .map((det) => {
                 const active = activeDetails.has(det.id);
                 return (
                   <button
@@ -1134,11 +1063,9 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
 
       {/* Interactive 360 Street View Panorama Modal */}
       <StreetViewModal
-        panorama={activeStreetViewPano}
+        point={hasGoogleMap ? streetViewPoint : null}
         locale={locale}
         markers={filteredMarkers}
-        useGoogleStreetView={!state.isEffectiveOffline && Boolean(getGoogleMapsApiKey())}
-        onSelectPanorama={(pano) => setActiveStreetViewPano(pano)}
         onCenterOnPoint={(pt) => {
           setViewport((vp) => ({
             centerLat: pt.lat,
@@ -1151,7 +1078,7 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
           setEmergencyPin(pt);
         }}
         onSelectMarker={(m) => setSelectedMarker(m)}
-        onClose={() => setActiveStreetViewPano(null)}
+        onClose={() => setStreetViewPoint(null)}
       />
 
       {/* SDK / Map Engine Info Modal */}
@@ -1164,13 +1091,13 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
           <div className="flex items-center gap-2.5 text-[var(--primary)] font-bold text-sm">
             <Globe className="w-5 h-5" />
             <span>
-              {!state.isEffectiveOffline && Boolean(getGoogleMapsApiKey())
+              {hasGoogleMap
                 ? L10n.text(locale, 'googleMapsEngineValue')
                 : L10n.text(locale, 'realMapEngineValue')}
             </span>
           </div>
           <p className="text-sm text-[var(--ink-muted)] leading-relaxed">
-            {!state.isEffectiveOffline && Boolean(getGoogleMapsApiKey())
+            {hasGoogleMap
               ? L10n.text(locale, 'googleMapsHint')
               : L10n.text(locale, 'realMapHint')}
           </p>
@@ -1180,7 +1107,7 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
               value={
                 state.isEffectiveOffline && !hasCachedOfflineAreas
                   ? L10n.text(locale, 'realMapOfflineBadge')
-                  : !state.isEffectiveOffline && Boolean(getGoogleMapsApiKey())
+                  : hasGoogleMap
                   ? L10n.text(locale, 'googleMapsBadge')
                   : L10n.text(locale, 'realMapBadge')
               }
@@ -1188,7 +1115,7 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
             <DataRowView
               label={L10n.text(locale, 'gisSdkTarget')}
               value={
-                !state.isEffectiveOffline && Boolean(getGoogleMapsApiKey())
+                hasGoogleMap
                   ? L10n.text(locale, 'googleMapsEngineValue')
                   : L10n.text(locale, 'realMapEngineValue')
               }

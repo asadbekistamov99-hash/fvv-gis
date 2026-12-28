@@ -24,7 +24,6 @@ export const SyncScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = (
     setOfflineMode,
     synchronize,
     renewLease,
-    expireLeaseForTesting,
     resolveConflictAcceptServer,
     resolveConflictRetryLocal,
   } = useApp();
@@ -86,10 +85,10 @@ export const SyncScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = (
           )}
         </div>
 
-        {/* Offline mode test toggle */}
+        {/* Offline mode */}
         <label className="mt-3 pt-3 border-t border-[var(--outline)]/35 flex items-center justify-between gap-3 cursor-pointer">
           <span className="text-sm font-semibold text-[var(--ink)]">
-            {L10n.pick(locale, 'Offline sinov rejimi', 'Тестовый офлайн-режим', 'Offline test mode')}
+            {L10n.pick(locale, 'Offline rejim', 'Офлайн-режим', 'Offline mode')}
           </span>
           <input
             type="checkbox"
@@ -121,13 +120,6 @@ export const SyncScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = (
               >
                 <ShieldCheck className="w-4 h-4" />
                 <span>{L10n.pick(locale, 'Ruxsatni yangilash', 'Продлить 8ч', 'Renew 8h')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={expireLeaseForTesting}
-                className="px-3.5 h-11 rounded-xl border border-[var(--outline)] text-xs font-semibold text-[var(--ink-muted)] hover:text-[var(--error)] cursor-pointer"
-              >
-                {L10n.pick(locale, 'Ruxsatni tugatish (test)', 'Истечь доступ', 'Expire grant')}
               </button>
             </>
           )}

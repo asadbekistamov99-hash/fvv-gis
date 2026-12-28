@@ -61,6 +61,8 @@ export interface ObjectEditParams {
   operationalStatus: string;
   passportJson: string;
   accuracyM: number | null;
+  /** Whether citizens may see it; left out to keep it as it is. */
+  sensitivity?: string;
   attachments: { filename: string; uriString: string }[];
 }
 
@@ -128,7 +130,7 @@ function createInitialStore(): StoreSnapshot {
     accounts: SeedData.demoAccounts,
     infrastructure: [],
     registryOwnerId: null,
-    publicObjects: SeedData.createDemoPublicObjects(),
+    publicObjects: [],
     syncedIds: {},
     inspections: [],
     reports: [],
@@ -136,7 +138,7 @@ function createInitialStore(): StoreSnapshot {
     personalOwnerId: null,
     routes: [],
     syncQueue: [],
-    notifications: SeedData.createDemoNotifications(),
+    notifications: [],
     attachments: [],
     drafts: {},
     offlineAreas: [],
@@ -385,7 +387,14 @@ export function loadStore(): StoreSnapshot {
           store = { ...store, ...migrateLocalReports(store) };
         }
         if (!parsed.schemaVersion) store = { ...store, ...migrateLocalFieldwork(store) };
-        return store;
+        return {
+          ...store,
+          // Older versions showed invented samples until the server had answered.
+          publicObjects: store.publicObjects.filter((o) => !o.id.startsWith('demo-obj-')),
+          notifications: store.notifications.filter((n) => n.id !== 'notif-demo-1'),
+          // Their map areas stored nothing but a name.
+          offlineAreas: store.offlineAreas.filter((a) => a.isStored),
+        };
       }
     }
   } catch {
@@ -576,6 +585,9 @@ export const Repository = {
       passport: JSON.parse(params.passportJson) as Record<string, unknown>,
       accuracy_m: params.accuracyM,
     };
+    if (params.sensitivity && params.sensitivity !== (existing?.sensitivity ?? 'internal')) {
+      payload.sensitivity = params.sensitivity;
+    }
     const operation: SyncOperationEntity = {
       operationId: makeUuid(),
       entityType: 'infrastructure',

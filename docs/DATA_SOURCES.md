@@ -16,13 +16,19 @@
 
 OSM atributsiyasi xaritada saqlanishi kerak. ODbL talablari bo‘yicha hosila ma’lumotlar tarqatilishi huquqiy ko‘rib chiqiladi. Maxfiy operativ obyektlar basemapga birlashtirilmaydi; ular server ruxsatlari va shifrlangan lokal kesh orqali alohida ko‘rsatiladi.
 
+## Brauzerdagi xarita
+
+- Vektor tayllar: [OpenFreeMap](https://openfreemap.org) (OpenMapTiles sxemasi, OpenStreetMap, ODbL). Offline saqlanadigan hudud ham shu tayllardan.
+- Relyef: [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) balandlik ma’lumoti.
+- Sun’iy yo‘ldosh: Esri World Imagery; faqat onlayn, offline saqlanmaydi.
+
 ## Shrift
 
 [Noto Sans](https://github.com/notofonts/noto-fonts) SIL Open Font License 1.1 ostida ishlatiladi. `scripts/fetch-map.py` TTF va OFL nusxasini `data/maps/fonts`ga joylaydi. Mobil/web distributivlari shriftni biriktirganda litsenziya matnini ham saqlashi kerak.
 
 ## Marshrutlar
 
-OSRM uchun O‘zbekiston OSM PBF fayli Geofabrikdan olinadi; nusxaning sanasi va checksumini operator qayd etadi. `OSRM_SOURCE_DATE=unknown` tasdiqlangan operativ marshrut uchun yetarli hisoblanmaydi. OSM yo‘llari favqulodda sharoitda o‘tish mumkinligini yoki maxsus transportga mosligini kafolatlamaydi.
+OSRM uchun O‘zbekiston OSM PBF fayli Geofabrikdan olinadi; `scripts/fetch-routing.py` checksumni tekshiradi va sanasini `OSRM_SOURCE_DATE`ga yozadi. `OSRM_SOURCE_DATE=unknown` tasdiqlangan operativ marshrut uchun yetarli hisoblanmaydi. OSM yo‘llari favqulodda sharoitda o‘tish mumkinligini yoki maxsus transportga mosligini kafolatlamaydi.
 
 ## Favqulodda aloqa ma’lumotlari
 

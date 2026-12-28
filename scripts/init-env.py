@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Generate local-only secrets without printing them; preserve existing settings."""
 from pathlib import Path
-import json
+import argparse
 import os
 import secrets
 from urllib.parse import quote
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--production', metavar='DOMAIN', help='Prepare a public server at this domain instead of local development')
+domain = parser.parse_args().production
 
 ROOT = Path(__file__).resolve().parents[1]
 path = ROOT / '.env'
@@ -18,6 +22,17 @@ if path.exists():
 def default(key, value):
     settings.setdefault(key, value)
 
+if domain:
+    if settings.get('APP_ENV', 'production') != 'production':
+        raise SystemExit('.env belongs to a development setup; move it away before preparing production.')
+    for key, value in {
+        'APP_ENV': 'production', 'DEV_OTP_ENABLED': 'false', 'ALLOW_SYNTHETIC_REGISTRATION': 'false',
+        'SMS_PROVIDER': 'eskiz', 'STORAGE_BACKEND': 's3', 'CLAMAV_HOST': 'clamav',
+        'SITE_ADDRESS': domain, 'PUBLIC_BASE_URL': f'https://{domain}', 'CORS_ORIGINS': f'https://{domain}',
+        'REPORT_RETENTION_DAYS': '', 'AUDIT_RETENTION_DAYS': '', 'BACKUP_RETENTION_DAYS': '',
+        'REGISTRATION_ORGANIZATION_IDS': '', 'OSRM_SOURCE_DATE': 'unknown',
+    }.items():
+        default(key, value)
 default('POSTGRES_DB', 'fvv_gis')
 default('POSTGRES_USER', 'fvv_owner')
 default('POSTGRES_PASSWORD', secrets.token_urlsafe(32))
@@ -46,14 +61,4 @@ default('S3_ADMIN_SECRET_KEY', secrets.token_urlsafe(36))
 # No retention-day defaults: an approved operator policy is required for live data.
 path.write_text(''.join(f'{key}={value}\n' for key, value in settings.items()))
 path.chmod(0o600)
-private = ROOT / '.secrets'
-private.mkdir(mode=0o700, exist_ok=True)
-s3_path = private / 's3.json'
-bucket = settings['S3_BUCKET']
-s3_path.write_text(json.dumps({'identities': [
-    {'name': 'application', 'credentials': [{'accessKey': settings['S3_ACCESS_KEY'], 'secretKey': settings['S3_SECRET_KEY']}],
-     'actions': [f'Read:{bucket}', f'Write:{bucket}', f'List:{bucket}', f'Tagging:{bucket}']},
-    {'name': 'storage-operator', 'credentials': [{'accessKey': settings['S3_ADMIN_ACCESS_KEY'], 'secretKey': settings['S3_ADMIN_SECRET_KEY']}], 'actions': ['Admin']},
-]}, indent=2))
-s3_path.chmod(0o600)
-print('Mahalliy .env va .secrets/s3.json tayyor. Sir qiymatlari chiqarilmadi.')
+print('.env tayyor. Sir qiymatlari chiqarilmadi.')

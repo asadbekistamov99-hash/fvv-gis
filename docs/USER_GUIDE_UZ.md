@@ -20,7 +20,11 @@ FVV GIS Uzbekistan mustaqil platformadir. Favqulodda holatda ilovadagi murojaatn
 6. Offline ishlashdan oldin ruxsat berilgan hududni yuklang. Oxirgi sinxronlash va grant muddatini kuzating. Sakkiz soatdan so‘ng cheklangan ma’lumotni ochish uchun internetga ulanib ruxsatni yangilang.
 7. Sinxronlash konflikti ko‘rsatilsa, serverdagi va mahalliy tahrirni solishtiring. Ilova jim ustidan yozmaydi; hal qilinmagan ishni yo‘qotmasdan vakolatli rahbarga murojaat qiling.
 8. Operativ marshrut faqat rahbar tasdig‘i va amal qilish muddati doirasida ishlatiladi; real yo‘l sharoitini joyida baholang.
+9. Obyekt fuqarolarga ham ko‘rinishi mumkin bo‘lsa, qo‘shishda “Fuqarolar xaritasida ko‘rsatish mumkin” ni belgilang; nashrdan keyin bu tanlov o‘zgarmaydi. Keraksiz obyekt pasportidagi “Arxivlash” uni reyestrdan va fuqarolar xaritasidan oladi.
+10. Hudud rahbari murojaatlarga Profil → murojaatlar bo‘limida javob beradi; o‘z hududidagilar ko‘rinadi.
 
 ## Administrator va tekshiruvchi
+
+Nashr etilgan va belgilangan obyektni fuqarolarga chiqarish uchun pasportidagi “Fuqarolar xaritasiga chiqarish” tugmasini bosing.
 
 Administrator MFA bilan kiradi. Xodimning tashkilotga mansubligi tasdiqlangandan keyingina mos rol va hudud tayinlanadi. O‘z arizasini/o‘z yuborgan obyektini tasdiqlash mumkin emas. Fuqarolarga chiqarish xodimlar uchun tasdiqlashdan alohida qarordir. Faoliyat auditda qayd etiladi; super-administrator ham auditdan ozod emas.

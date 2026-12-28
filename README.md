@@ -7,7 +7,9 @@ O‘zbekiston uchun mustaqil ishlab chiqilgan **React + TypeScript + Vite + Tail
 ## Arxitektura va texnologiyalar
 
 - **UI va Navigatsiya**: React 19, TypeScript, Tailwind CSS v4 (yuqori kontrastli maritime-teal/navy palitra, yorug‘/qorong‘i mavzu), Lucide ikonkalari, `Noto Sans` & `Space Grotesk` shriftlari (`uz` / `ru` / `en`).
-- **Xarita va GIS**: `maplibre-gl` (OpenFreeMap / OpenStreetMap vektor tayllari) va offline rejim yoki tayl yuklanmaganda avtomatik ishga tushadigan interaktiv HTML5 Canvas kontur xaritasi (14 viloyat, Orol/Aydarko‘l konturlari, proksimallik klasterlash, chiziq/poligon geometriyalar, masofa o‘lchash, tezkor pin qo‘yish, A* maxsus texnika marshrutlash, offline tayl hududini rejalashtirish).
+- **Xarita va GIS**: `maplibre-gl` (OpenFreeMap / OpenStreetMap vektor tayllari) va offline rejim yoki tayl yuklanmaganda avtomatik ishga tushadigan interaktiv HTML5 Canvas kontur xaritasi (14 viloyat, Orol/Aydarko‘l konturlari, proksimallik klasterlash, chiziq/poligon (bir necha qismli ham) geometriyalar, masofa o‘lchash, tezkor pin qo‘yish). Relyef, temir yo‘l va bekatlar, velosiped yo‘laklari OSM va ochiq balandlik ma’lumotidan chiziladi; tirbandlik va Street View faqat Google Maps kaliti bilan ishlaydi.
+- **Offline xarita**: tanlangan hududning vektor tayllari brauzerda haqiqatda saqlanadi, ilovaning o‘zi ham internetsiz ochiladi (`public/sw.js`, faqat production build). Sun’iy yo‘ldosh tasviri offline saqlanmaydi.
+- **Yo‘l topish**: server OSRM xizmati orqali haqiqiy yo‘llar bo‘yicha; yo‘l bo‘yidagi nosoz obyektlar ko‘rsatiladi.
 - **Saqlash va offline-first**: Brauzer `localStorage` (`fvv_gis_db_v1`) — 14 hudud, 16 kategoriya, xodim reyestrining offline nusxasi (chiqishda o‘chiriladi), foydalanuvchining o‘z murojaatlari va bildirishnomalari nusxasi (bular ham), yuborilmagan tahrir va murojaat, tekshiruv va fayllar navbati, versiya konflikti yechimi, qoralamalar, offline hududlar, so‘nggi tekshiruvlar va marshrutlar nusxasi.
 - **Geolokatsiya**: Brauzer Geolocation API (GPS topilmasa soxta nuqta qo‘yilmaydi, foydalanuvchiga xabar beriladi).
 
@@ -47,12 +49,27 @@ FastAPI + PostgreSQL/PostGIS API: telefon/OTP va MFA bilan kirish, serverda teks
 
 Murojaat yuborish uchun tizimga kirish kerak; tarmoqsiz yozilgani navbatda turadi. Murojaatlarni admin panelida ko‘rib chiqish mumkin; bildirishnomalar ilova ochiqligida har daqiqada yangilanadi. Rasm ClamAV tekshiruvidan (`CLAMAV_HOST`) o‘tmaguncha ochilmaydi.
 
-Obyektni tarmoqsiz tahrirlash mumkin, ko‘rib chiqish va nashr etish esa tarmoq talab qiladi. Nashr etilgan obyekt xodimlarga ko‘rinadi; uni fuqarolar xaritasiga chiqarish hozircha faqat API orqali. Bir nechta qismli (`Multi*`) geometriyalar xaritada chizilmaydi. Server javob bermaguncha ommaviy xaritada `SINTETIK DEMO` namunalari turadi.
+Obyektni tarmoqsiz tahrirlash mumkin, ko‘rib chiqish va nashr etish esa tarmoq talab qiladi. Nashr etilgan obyekt xodimlarga ko‘rinadi. Forma ichida “Fuqarolar xaritasida ko‘rsatish mumkin” belgilangan bo‘lsa, tekshiruvchi uni pasport sahifasidagi alohida tugma bilan fuqarolarga chiqaradi. Hudud rahbari murojaatlarni Profil bo‘limidan ko‘rib chiqadi.
+
+### Haqiqiy serverga qo‘yish
+
+Docker o‘rnatilgan server va unga yo‘naltirilgan domen kerak:
+
+```sh
+python3 scripts/init-env.py --production gis.example.uz   # .env yaratadi
+# .env ichida: ESKIZ_*, OPERATOR_*, RETENTION_*, *_RETENTION_DAYS, LIVE_INTAKE_ENABLED=true
+python3 scripts/fetch-routing.py                          # marshrutlar uchun yo‘l ma’lumoti
+scripts/deploy                                            # hammasini ishga tushiradi; yangilash ham shu
+```
+
+Birinchi administrator, tashkilot va viloyat chegaralari: [docs/OPERATIONS.md](docs/OPERATIONS.md#birinchi-ishga-tushirish).
+
+### Mahalliy ishlab chiqish
 
 Docker, Python 3.12+ va `uv` kerak:
 
 ```sh
-python scripts/init-env.py          # tasodifiy mahalliy sirlar: .env, .secrets/
+python scripts/init-env.py          # tasodifiy mahalliy sirlar: .env
 scripts/compose up -d db redis
 scripts/dev-api                     # migratsiya, demo ma’lumot, DB rollari va API (:8000)
 ```

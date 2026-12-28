@@ -27,7 +27,11 @@ export const DEFAULT_VIEWPORT: MapViewport = {
 export type ParsedGeometry =
   | { type: 'Point'; point: GeoPoint }
   | { type: 'LineString'; points: GeoPoint[] }
-  | { type: 'Polygon'; rings: GeoPoint[][] };
+  | { type: 'Polygon'; rings: GeoPoint[][] }
+  | { type: 'MultiLineString'; lines: GeoPoint[][] }
+  | { type: 'MultiPolygon'; polygons: GeoPoint[][][] };
+
+export type SimpleGeometry = Exclude<ParsedGeometry, { type: 'MultiLineString' | 'MultiPolygon' }>;
 
 export interface RegionEntity {
   id: string;
@@ -104,6 +108,11 @@ export function isOwnOperation(op: SyncOperationEntity, account: UserAccountEnti
   const isReport = op.entityType === 'citizen_report' || op.entityType === 'emergency_incident';
   if (!account || (!isReport && !isAccountEmployee(account))) return false;
   return (op.ownerId ?? account.id) === account.id;
+}
+
+/** Citizens' reports of the region are handled by the same roles that decide on routes. */
+export function canAccountManageReports(acc: UserAccountEntity | null | undefined): boolean {
+  return canAccountApproveRoutes(acc);
 }
 
 export function canAccountReviewOrPublish(acc: UserAccountEntity | null | undefined): boolean {
@@ -354,85 +363,6 @@ export type BaseMapType = 'standard' | 'satellite' | 'terrain';
 
 export type MapDetailLayer = 'relief' | 'traffic' | 'transit' | 'cycling' | 'streetView';
 
-export type TrafficCongestionLevel = 'free' | 'moderate' | 'heavy' | 'jam';
-
-export interface TrafficCorridor {
-  id: string;
-  nameUz: string;
-  nameRu: string;
-  nameEn: string;
-  level: TrafficCongestionLevel;
-  speedKmh: number;
-  points: GeoPoint[];
-}
-
-export interface TransitRouteLine {
-  id: string;
-  nameUz: string;
-  nameRu: string;
-  nameEn: string;
-  mode: 'metro' | 'rail' | 'bus';
-  colorHex: string;
-  points: GeoPoint[];
-}
-
-export interface TransitStopPoint {
-  id: string;
-  lineId: string;
-  nameUz: string;
-  nameRu: string;
-  nameEn: string;
-  mode: 'metro' | 'rail' | 'bus';
-  colorHex: string;
-  point: GeoPoint;
-}
-
-export interface CyclingPathRoute {
-  id: string;
-  nameUz: string;
-  nameRu: string;
-  nameEn: string;
-  distanceKm: number;
-  points: GeoPoint[];
-}
-
-export interface ReliefPeakFeature {
-  id: string;
-  nameUz: string;
-  nameRu: string;
-  nameEn: string;
-  elevationM: number;
-  point: GeoPoint;
-  contourRing: GeoPoint[];
-}
-
-export interface StreetViewPanorama {
-  id: string;
-  titleUz: string;
-  titleRu: string;
-  titleEn: string;
-  subtitleUz: string;
-  subtitleRu: string;
-  subtitleEn: string;
-  regionId: string;
-  point: GeoPoint;
-  defaultHeadingDeg: number;
-  palette: {
-    skyTop: string;
-    skyBottom: string;
-    horizon: string;
-    ground: string;
-    accent: string;
-  };
-  landmarks: {
-    bearingDeg: number;
-    labelUz: string;
-    labelRu: string;
-    labelEn: string;
-    kind: 'dome' | 'tower' | 'arch' | 'building' | 'park' | 'mountain';
-  }[];
-}
-
 export type AppRoute =
   | { name: 'home' }
   | { name: 'map' }
@@ -441,6 +371,7 @@ export type AppRoute =
   | { name: 'passport'; objectId: string }
   | { name: 'report' }
   | { name: 'myReports' }
+  | { name: 'manageReports' }
   | { name: 'inspections' }
   | { name: 'routes' }
   | { name: 'sync' }

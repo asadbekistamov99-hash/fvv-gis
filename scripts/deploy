@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Starts or updates every service from .env. Safe to repeat: data and settings are kept.
+set -euo pipefail
+project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+compose="$project_root/scripts/compose"
+setting() { sed -n "s/^$1=//p" "$project_root/.env"; }
+
+if [[ ! -f "$project_root/.env" ]]; then
+  echo "Avval: python3 scripts/init-env.py --production DOMEN" >&2
+  exit 1
+fi
+
+profiles=(--profile jobs --profile storage --profile scanning --profile gateway)
+if compgen -G "$project_root/data/routing/uzbekistan-latest.osrm.mldgr" >/dev/null; then
+  profiles+=(--profile routing)
+else
+  echo "Marshrut ma'lumoti yo'q: python3 scripts/fetch-routing.py (hozircha marshrutlarsiz)."
+fi
+if [[ -f "$project_root/data/maps/uzbekistan.mbtiles" ]]; then profiles+=(--profile maps); fi
+
+"$compose" "${profiles[@]}" build
+"$compose" "${profiles[@]}" up -d --wait db redis storage
+
+# Schema, reference data and least-privilege roles need the database owner; the services never get it.
+export DATABASE_URL MIGRATION_DATABASE_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+DATABASE_URL="$(setting CONTAINER_DATABASE_URL)"
+MIGRATION_DATABASE_URL="$DATABASE_URL"
+owner=(run --rm --no-deps -e APP_ENV=development -e DATABASE_URL)
+"$compose" "${owner[@]}" api alembic upgrade head
+"$compose" "${owner[@]}" api python -m app.cli seed-catalog
+"$compose" "${owner[@]}" -e MIGRATION_DATABASE_URL --user "$(id -u):$(id -g)" \
+  -v "$project_root:/work" api python /work/scripts/configure-db-roles.py
+unset DATABASE_URL MIGRATION_DATABASE_URL
+
+if [[ "$(setting STORAGE_BACKEND)" == s3 ]]; then
+  AWS_ACCESS_KEY_ID="$(setting S3_ADMIN_ACCESS_KEY)"
+  AWS_SECRET_ACCESS_KEY="$(setting S3_ADMIN_SECRET_KEY)"
+  "$compose" run --rm --no-deps -e APP_ENV=development -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY api python -c '
+import os, boto3
+client = boto3.client("s3", endpoint_url=os.environ["S3_ENDPOINT_URL"], region_name="us-east-1")
+bucket = os.environ["S3_BUCKET"]
+if bucket not in [b["Name"] for b in client.list_buckets()["Buckets"]]:
+    client.create_bucket(Bucket=bucket)
+'
+fi
+
+"$compose" "${profiles[@]}" up -d
+"$compose" up -d --wait api
+echo "Tayyor. Holat: scripts/compose ps"

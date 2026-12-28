@@ -1,16 +1,8 @@
 import {
   CategoryEntity,
-  InfrastructureObjectEntity,
-  NotificationEntity,
   RegionEntity,
   UserAccountEntity,
 } from '../types/gis';
-import { GeoUtils } from '../core/geoUtils';
-
-function isoUtcDaysAgo(daysAgo: number): string {
-  const d = new Date(Date.now() - daysAgo * 86400_000);
-  return d.toISOString().replace(/\.\d{3}Z$/, 'Z');
-}
 
 export const SeedData = {
   regions: [
@@ -58,67 +50,4 @@ export const SeedData = {
     { id: 'acc-supervisor', phone: '+998900000031', fullName: 'Demo hudud rahbari', role: 'regional_supervisor', employeeStatus: 'verified', organizationId: 'org-demo', regionId: 'UZ-TK', districtId: 'DEMO-UZ-TK', department: 'Hududiy boshqarma', policyEpoch: 1, isSynthetic: true },
     { id: 'acc-admin', phone: '+998900000099', fullName: 'Demo administrator', role: 'system_administrator', employeeStatus: 'verified', organizationId: 'org-demo', regionId: 'UZ-TK', districtId: 'DEMO-UZ-TK', department: 'Tizim ma’muriyati', policyEpoch: 1, isSynthetic: true },
   ] as UserAccountEntity[],
-
-  /** Sample shown on the public map until the server has answered once. */
-  createDemoPublicObjects(): InfrastructureObjectEntity[] {
-    const statuses = [
-      'working',
-      'faulty',
-      'under_maintenance',
-      'temporarily_unavailable',
-      'not_inspected',
-      'unknown',
-    ];
-    return [0, 5, 10, 14, 15, 20, 25].map((i) => {
-      const region = this.regions[i % this.regions.length];
-      const category = this.categories[i % this.categories.length];
-      const offset = (Math.floor(i / 14) + 1) * 0.014;
-      const lat = region.centerLat + offset;
-      const lon = region.centerLon + offset;
-      const type = category.geometryTypesCsv.split(',')[0];
-      const vertices =
-        type === 'Point'
-          ? [{ lat, lon }]
-          : type === 'LineString'
-            ? [{ lat, lon }, { lat: lat + 0.045, lon: lon + 0.075 }]
-            : [
-                { lat, lon },
-                { lat, lon: lon + 0.06 },
-                { lat: lat + 0.05, lon: lon + 0.06 },
-                { lat: lat + 0.05, lon },
-              ];
-      return {
-        id: `demo-obj-${i + 1}`,
-        code: '',
-        name: `SINTETIK DEMO — ${category.nameUz} ${String(i + 1).padStart(2, '0')}`,
-        description: 'Faqat dastur sinovi uchun yaratilgan. Joylashuv haqiqiy infratuzilmani ko‘rsatmaydi.',
-        categoryId: category.id,
-        regionId: region.id,
-        districtId: null,
-        geometryJson: GeoUtils.encodeGeoJson(type, vertices),
-        operationalStatus: statuses[i % statuses.length],
-        lifecycle: 'published',
-        sensitivity: 'public',
-        version: 1,
-        passportJson: '{}',
-        accuracyM: null,
-        updatedAt: isoUtcDaysAgo(i % 10),
-        isSynthetic: true,
-      };
-    });
-  },
-
-  createDemoNotifications(): NotificationEntity[] {
-    return [
-      {
-        id: 'notif-demo-1',
-        userId: null,
-        title: 'SINTETIK DEMO — Tizim tayyor',
-        body: 'Dastur sinov rejimida ishlayapti; haqiqiy ma’lumot kiritmang.',
-        kind: 'system',
-        readAt: null,
-        createdAt: isoUtcDaysAgo(0),
-      },
-    ];
-  },
 };

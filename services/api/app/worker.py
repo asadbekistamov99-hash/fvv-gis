@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
@@ -203,6 +204,29 @@ def expire_auth_challenges() -> int:
         return result.rowcount
 
 
+def maintain(interval_seconds: int = 300) -> None:
+    """Runs the recurring jobs until stopped. A failed job is reported and tried again next time."""
+    retention_done_on = None
+    while True:
+        jobs = [expire_auth_challenges, flush_retention_deletions]
+        if settings.clamav_host:
+            jobs.append(scan_pending_attachments)
+        today = datetime.now(timezone.utc).date()
+        if settings.live_policy_ready and retention_done_on != today:
+            jobs.append(expire_closed_reports)
+        for job in jobs:
+            try:
+                count = job()
+            except Exception as error:
+                print(f"{job.__name__} failed: {type(error).__name__}", flush=True)
+                continue
+            if job is expire_closed_reports:
+                retention_done_on = today
+            if count:
+                print(f"{job.__name__}: {count}", flush=True)
+        time.sleep(interval_seconds)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="FVV GIS background jobs")
     parser.add_argument("--retention", action="store_true", help="Apply the configured report retention policy")
@@ -210,7 +234,10 @@ def main() -> None:
     parser.add_argument("--replay-deletions", action="store_true", help="Reapply the latest retention journal after restore")
     parser.add_argument("--flush-deletions", action="store_true", help="Retry committed retention blob deletions")
     parser.add_argument("--cleanup-auth", action="store_true", help="Delete authentication challenges past their expiry")
+    parser.add_argument("--maintenance", action="store_true", help="Run all recurring jobs every five minutes")
     args = parser.parse_args()
+    if args.maintenance:
+        maintain()
     if args.cleanup_auth:
         print(f"Expired authentication challenges removed: {expire_auth_challenges()}")
         return

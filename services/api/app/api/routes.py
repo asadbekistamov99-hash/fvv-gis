@@ -3,7 +3,6 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
-import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -14,6 +13,7 @@ from app.core.config import settings
 from app.core.policy import can_access, require_permission
 from app.models import ApprovedRoute, Notification
 from app.services.geometry import validate_geometry
+from app.services.routing import road_route
 from app.services.registry import as_json, audit, authorized_object, now, user_names, visible_data
 
 router = APIRouter(tags=["Approved navigation"])
@@ -23,6 +23,25 @@ class RouteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     destination_object_id: str
     origin: dict[str, Any]
+
+
+class Position(BaseModel):
+    """A place in or next to Uzbekistan, the area the road data covers."""
+    model_config = ConfigDict(extra="forbid")
+    lat: float = Field(ge=36.5, le=46)
+    lon: float = Field(ge=55, le=74)
+
+
+class DirectionsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    origin: Position
+    destination: Position
+
+
+@router.post("/public/directions")
+def directions(body: DirectionsRequest):
+    """Ordinary road directions for the map. Unlike an approved route, nobody has checked them and nothing is stored."""
+    return road_route((body.origin.lon, body.origin.lat), (body.destination.lon, body.destination.lat))
 
 
 def route_dict(db, user, row, obj):
@@ -60,23 +79,8 @@ def request_route(body: RouteRequest, db: Db, user: Actor):
         raise HTTPException(409, "Faqat tasdiqlangan operativ obyektga marshrut tuziladi")
     origin = validate_geometry(body.origin, ["Point"])["coordinates"]
     destination = shape(data["geometry"]).representative_point()
-    coordinates = f"{origin[0]},{origin[1]};{destination.x},{destination.y}"
-    try:
-        with httpx.Client(timeout=20) as client:
-            response = client.get(f"{settings.osrm_url.rstrip('/')}/route/v1/driving/{coordinates}",
-                                  params={"overview": "full", "geometries": "geojson", "steps": "true"})
-            response.raise_for_status()
-            result = response.json()
-        if result.get("code") != "Ok" or not result.get("routes"):
-            raise ValueError("No authorized routing result")
-        route = result["routes"][0]
-        geometry = validate_geometry(route["geometry"], ["LineString"])
-        steps = [{"name": step.get("name", ""), "distance_m": step.get("distance"), "duration_s": step.get("duration"),
-                  "maneuver": step.get("maneuver", {})} for leg in route["legs"] for step in leg.get("steps", [])]
-    except (httpx.HTTPError, ValueError, KeyError) as exc:
-        raise HTTPException(503, {"code": "ROUTING_UNAVAILABLE", "message": "Xususiy marshrut xizmati hozir mavjud emas. Soxta marshrut yaratilmaydi."}) from exc
-    row = ApprovedRoute(requested_by=user.id, destination_object_id=obj.id, geometry=geometry, steps=steps,
-                        distance_m=route["distance"], duration_s=route["duration"], source_date=getattr(settings, "osrm_source_date", "unknown"), status="pending")
+    route = road_route(origin, (destination.x, destination.y))
+    row = ApprovedRoute(requested_by=user.id, destination_object_id=obj.id, status="pending", **route)
     db.add(row)
     db.flush()
     audit(db, user, "route.request", row.id)

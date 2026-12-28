@@ -3163,6 +3163,46 @@
         ]
       }
     },
+    "/api/v1/public/directions": {
+      "post": {
+        "tags": [
+          "Approved navigation"
+        ],
+        "summary": "Directions",
+        "description": "Ordinary road directions for the map. Unlike an approved route, nobody has checked them and nothing is stored.",
+        "operationId": "directions_api_v1_public_directions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/routes": {
       "get": {
         "tags": [
@@ -4039,6 +4079,23 @@
         ],
         "title": "DeviceInput"
       },
+      "DirectionsRequest": {
+        "properties": {
+          "origin": {
+            "$ref": "#/components/schemas/Position"
+          },
+          "destination": {
+            "$ref": "#/components/schemas/Position"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "origin",
+          "destination"
+        ],
+        "title": "DirectionsRequest"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -4640,6 +4697,30 @@
           "phone"
         ],
         "title": "PhoneRequest"
+      },
+      "Position": {
+        "properties": {
+          "lat": {
+            "type": "number",
+            "maximum": 46.0,
+            "minimum": 36.5,
+            "title": "Lat"
+          },
+          "lon": {
+            "type": "number",
+            "maximum": 74.0,
+            "minimum": 55.0,
+            "title": "Lon"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "lat",
+          "lon"
+        ],
+        "title": "Position",
+        "description": "A place in or next to Uzbekistan, the area the road data covers."
       },
       "ProfileUpdate": {
         "properties": {

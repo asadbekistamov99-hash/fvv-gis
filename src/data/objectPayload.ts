@@ -12,6 +12,8 @@ export interface ObjectPayload {
   operational_status: string;
   passport: Record<string, unknown>;
   accuracy_m: number | null;
+  /** Sent only when it changes: the server refuses to change it after publication. */
+  sensitivity?: string;
 }
 
 export interface ServerObject extends Omit<ObjectPayload, 'description'> {
@@ -98,13 +100,15 @@ export function applyQueuedEdit(
   op: SyncOperationEntity
 ): InfrastructureObjectEntity | null {
   try {
+    const payload = JSON.parse(op.payloadJson) as ObjectPayload;
     return {
       lifecycle: 'draft',
       sensitivity: 'internal',
       version: 1,
       isSynthetic: true,
       ...base,
-      ...editableFields(JSON.parse(op.payloadJson) as ObjectPayload),
+      ...editableFields(payload),
+      ...(payload.sensitivity && { sensitivity: payload.sensitivity }),
       id: op.objectId ?? '',
       updatedAt: op.createdAt,
     };

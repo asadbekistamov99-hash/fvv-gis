@@ -9,22 +9,11 @@ import {
   MapViewport,
   MarkerCluster,
   ParsedGeometry,
+  SimpleGeometry,
   RegionEntity,
-  TrafficCorridor,
-  TransitStopPoint,
   getClusterWorstStatus,
 } from '../types/gis';
-import {
-  CYCLING_ROUTES,
-  RELIEF_PEAKS,
-  STREET_VIEW_CORRIDORS,
-  STREET_VIEW_PANORAMAS,
-  TRAFFIC_CORRIDORS,
-  TRANSIT_LINES,
-  TRANSIT_STATIONS,
-  trafficColorHex,
-} from '../data/mapLayersData';
-import { GeoUtils, localizedRegionName, representativePoint } from '../core/geoUtils';
+import { GeoUtils, geometryParts, localizedRegionName, representativePoint } from '../core/geoUtils';
 import { boundsToPolygonRing } from '../core/offlineMapManager';
 import { GisColors, statusColor } from '../theme/colors';
 
@@ -149,9 +138,6 @@ interface UzbekistanGisCanvasProps {
   onClusterTap?: (cluster: MarkerCluster) => void;
   onMapTap?: (pt: GeoPoint) => void;
   onMapLongPress?: (pt: GeoPoint) => void;
-  onTrafficCorridorTap?: (corridor: TrafficCorridor) => void;
-  onTransitStopTap?: (station: TransitStopPoint) => void;
-  onStreetViewTap?: (pt: GeoPoint) => void;
   className?: string;
 }
 
@@ -180,9 +166,6 @@ export const UzbekistanGisCanvas: React.FC<UzbekistanGisCanvasProps> = ({
   onClusterTap,
   onMapTap,
   onMapLongPress,
-  onTrafficCorridorTap,
-  onTransitStopTap,
-  onStreetViewTap,
   className = '',
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -354,146 +337,6 @@ export const UzbekistanGisCanvas: React.FC<UzbekistanGisCanvasProps> = ({
       ctx.stroke();
     });
 
-    // Topographic Relief Contours & Peaks
-    if (isRelief) {
-      RELIEF_PEAKS.forEach((peak) => {
-        ctx.beginPath();
-        peak.contourRing.forEach((pt, idx) => {
-          const p = projectGeoPoint(pt, w, h, viewport);
-          if (idx === 0) ctx.moveTo(p.x, p.y);
-          else ctx.lineTo(p.x, p.y);
-        });
-        ctx.closePath();
-        ctx.fillStyle = 'rgba(132, 204, 22, 0.14)';
-        ctx.fill();
-        ctx.save();
-        ctx.setLineDash([5, 4]);
-        ctx.strokeStyle = 'rgba(132, 204, 22, 0.75)';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-        ctx.restore();
-
-        const pp = projectGeoPoint(peak.point, w, h, viewport);
-        if (pp.x >= -40 && pp.x <= w + 40 && pp.y >= -40 && pp.y <= h + 40) {
-          ctx.fillStyle = '#CA8A04';
-          ctx.beginPath();
-          ctx.moveTo(pp.x, pp.y - 6);
-          ctx.lineTo(pp.x - 5, pp.y + 4);
-          ctx.lineTo(pp.x + 5, pp.y + 4);
-          ctx.closePath();
-          ctx.fill();
-          ctx.font = '700 10px "Noto Sans", sans-serif';
-          ctx.fillStyle = darkTheme || isSatellite ? '#FEF08A' : '#713F12';
-          ctx.fillText(`▲ ${peak.elevationM}m`, pp.x + 7, pp.y + 3);
-        }
-      });
-    }
-
-    // Cycling routes overlay
-    if (activeDetails.has('cycling')) {
-      CYCLING_ROUTES.forEach((route) => {
-        ctx.beginPath();
-        route.points.forEach((pt, idx) => {
-          const p = projectGeoPoint(pt, w, h, viewport);
-          if (idx === 0) ctx.moveTo(p.x, p.y);
-          else ctx.lineTo(p.x, p.y);
-        });
-        ctx.save();
-        ctx.setLineDash([7, 4]);
-        ctx.strokeStyle = '#16A34A';
-        ctx.lineWidth = 3.5;
-        ctx.lineCap = 'round';
-        ctx.stroke();
-        ctx.restore();
-      });
-    }
-
-    // Public Transit lines & stations
-    if (activeDetails.has('transit')) {
-      TRANSIT_LINES.forEach((line) => {
-        ctx.beginPath();
-        line.points.forEach((pt, idx) => {
-          const p = projectGeoPoint(pt, w, h, viewport);
-          if (idx === 0) ctx.moveTo(p.x, p.y);
-          else ctx.lineTo(p.x, p.y);
-        });
-        ctx.strokeStyle = line.colorHex;
-        ctx.lineWidth = 4;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.stroke();
-      });
-      TRANSIT_STATIONS.forEach((st) => {
-        const sp = projectGeoPoint(st.point, w, h, viewport);
-        if (sp.x < -30 || sp.x > w + 30 || sp.y < -30 || sp.y > h + 30) return;
-        ctx.fillStyle = st.colorHex;
-        ctx.beginPath();
-        ctx.roundRect(sp.x - 7, sp.y - 7, 14, 14, 4);
-        ctx.fill();
-        ctx.strokeStyle = '#FFFFFF';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-        ctx.fillStyle = '#FFFFFF';
-        ctx.font = '800 9px "Noto Sans", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(st.mode === 'metro' ? 'M' : 'R', sp.x, sp.y + 0.5);
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'alphabetic';
-      });
-    }
-
-    // Traffic corridors overlay
-    if (activeDetails.has('traffic')) {
-      TRAFFIC_CORRIDORS.forEach((corr) => {
-        ctx.beginPath();
-        corr.points.forEach((pt, idx) => {
-          const p = projectGeoPoint(pt, w, h, viewport);
-          if (idx === 0) ctx.moveTo(p.x, p.y);
-          else ctx.lineTo(p.x, p.y);
-        });
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.strokeStyle = 'rgba(15,23,42,0.55)';
-        ctx.lineWidth = 7;
-        ctx.stroke();
-        ctx.strokeStyle = trafficColorHex(corr.level);
-        ctx.lineWidth = 4.2;
-        ctx.stroke();
-      });
-    }
-
-    // Street View blue coverage corridors & spots
-    if (activeDetails.has('streetView')) {
-      STREET_VIEW_CORRIDORS.forEach((pts) => {
-        ctx.beginPath();
-        pts.forEach((pt, idx) => {
-          const p = projectGeoPoint(pt, w, h, viewport);
-          if (idx === 0) ctx.moveTo(p.x, p.y);
-          else ctx.lineTo(p.x, p.y);
-        });
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.strokeStyle = 'rgba(3, 105, 161, 0.55)';
-        ctx.lineWidth = 7.5;
-        ctx.stroke();
-        ctx.strokeStyle = '#38BDF8';
-        ctx.lineWidth = 4;
-        ctx.stroke();
-      });
-      STREET_VIEW_PANORAMAS.forEach((pano) => {
-        const p = projectGeoPoint(pano.point, w, h, viewport);
-        if (p.x < -30 || p.x > w + 30 || p.y < -30 || p.y > h + 30) return;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
-        ctx.fillStyle = '#0EA5E9';
-        ctx.fill();
-        ctx.strokeStyle = '#FFFFFF';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-      });
-    }
-
     // Regional centers & labels
     ctx.font = '500 10px "Noto Sans", sans-serif';
     regions.forEach((region) => {
@@ -509,7 +352,7 @@ export const UzbekistanGisCanvas: React.FC<UzbekistanGisCanvasProps> = ({
       }
     });
 
-    const drawSpatialGeometry = (geom: ParsedGeometry, color: string, isSelected: boolean) => {
+    const drawSpatialGeometry = (geom: SimpleGeometry, color: string, isSelected: boolean) => {
       if (geom.type === 'Polygon') {
         geom.rings.forEach((ring) => {
           ctx.beginPath();
@@ -543,10 +386,8 @@ export const UzbekistanGisCanvas: React.FC<UzbekistanGisCanvasProps> = ({
     if (clusters.length > 0) {
       if (viewport.zoom >= 2.2) {
         markers.forEach((marker) => {
-          drawSpatialGeometry(
-            marker.parsedGeometry,
-            statusColor(marker.operationalStatus),
-            marker.id === selectedObjectId
+          geometryParts(marker.parsedGeometry).forEach((part) =>
+            drawSpatialGeometry(part, statusColor(marker.operationalStatus), marker.id === selectedObjectId)
           );
         });
       }
@@ -649,7 +490,9 @@ export const UzbekistanGisCanvas: React.FC<UzbekistanGisCanvasProps> = ({
           ctx.fillStyle = color;
           ctx.fill();
         } else {
-          drawSpatialGeometry(geom, color, isSelected);
+          geometryParts(geom).forEach((part) =>
+            drawSpatialGeometry(part, color, isSelected)
+          );
         }
       });
     }
@@ -931,47 +774,6 @@ export const UzbekistanGisCanvas: React.FC<UzbekistanGisCanvasProps> = ({
         } else {
           onMarkerTap?.(closest.items[0]);
         }
-        return;
-      }
-    }
-
-    if (activeDetails.has('streetView') && onStreetViewTap) {
-      onStreetViewTap(tappedGeo);
-      return;
-    }
-
-    if (activeDetails.has('transit') && onTransitStopTap) {
-      let closestStop: TransitStopPoint | null = null;
-      let bestDist = 24;
-      for (const st of TRANSIT_STATIONS) {
-        const pos = projectGeoPoint(st.point, size.width, size.height, viewport);
-        const dist = Math.hypot(pos.x - x, pos.y - y);
-        if (dist < bestDist) {
-          bestDist = dist;
-          closestStop = st;
-        }
-      }
-      if (closestStop) {
-        onTransitStopTap(closestStop);
-        return;
-      }
-    }
-
-    if (activeDetails.has('traffic') && onTrafficCorridorTap) {
-      let closestCorr: TrafficCorridor | null = null;
-      let bestDist = 22;
-      for (const corr of TRAFFIC_CORRIDORS) {
-        for (const pt of corr.points) {
-          const pos = projectGeoPoint(pt, size.width, size.height, viewport);
-          const dist = Math.hypot(pos.x - x, pos.y - y);
-          if (dist < bestDist) {
-            bestDist = dist;
-            closestCorr = corr;
-          }
-        }
-      }
-      if (closestCorr) {
-        onTrafficCorridorTap(closestCorr);
         return;
       }
     }

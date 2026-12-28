@@ -1,13 +1,50 @@
 import argparse
 import json
+import sys
+from pathlib import Path
 
+from shapely import force_2d, make_valid
+from shapely.geometry import MultiPolygon, mapping, shape
 from sqlalchemy import select
 
 from app.db.base import utcnow
 from app.db.session import SessionLocal
-from app.models import AuditLog, RoleAssignment, User, UserProfile
+from app.models import AuditLog, Organization, Region, RoleAssignment, User, UserProfile
 from app.schemas.auth import PhoneRequest
 from app.seed import seed_catalog, seed_demo
+
+
+REGION_CODE_KEYS = ("id", "ISO3166-2", "iso_3166_2", "shapeISO")
+
+
+def import_regions(db, collection: dict, source: str) -> dict:
+    """Store the operator's approved region boundaries; real objects are accepted only inside them."""
+    if not source.strip() or source.strip() in {"synthetic_demo", "reference_only", "unknown"}:
+        raise ValueError("Name the approved source of the boundaries")
+    loaded = []
+    for feature in collection["features"]:
+        properties = {**(feature.get("properties") or {}), "id": feature.get("id") or (feature.get("properties") or {}).get("id")}
+        code = next((properties[key] for key in REGION_CODE_KEYS if db.get(Region, str(properties.get(key)))), None)
+        if code is None:
+            raise ValueError(f"A feature has no known region code (UZ-…): {properties}")
+        boundary = make_valid(force_2d(shape(feature["geometry"])))
+        if boundary.geom_type == "GeometryCollection":
+            # Repairing an outline can leave stray lines and points beside its areas.
+            boundary = MultiPolygon([part for item in boundary.geoms if item.geom_type.endswith("Polygon")
+                                     for part in getattr(item, "geoms", [item])])
+        if boundary.is_empty or not boundary.geom_type.endswith("Polygon"):
+            raise ValueError(f"{code}: the boundary is not an area")
+        west, south, east, north = boundary.bounds
+        if not (55 <= west and east <= 74 and 36.5 <= south and north <= 46):
+            raise ValueError(f"{code}: the boundary is outside Uzbekistan; WGS84 longitude/latitude is required")
+        region = db.get(Region, code)
+        region.geometry = json.loads(json.dumps(mapping(boundary)))
+        region.source = source.strip()
+        loaded.append(code)
+    db.add(AuditLog(action="regions.boundaries_imported", target_type="region", target_id="all"))
+    db.commit()
+    missing = sorted(set(db.scalars(select(Region.id).where(Region.geometry.is_(None)))) - set(loaded))
+    return {"status": "imported", "regions": sorted(loaded), "without_boundary": missing}
 
 
 def main():
@@ -19,6 +56,11 @@ def main():
     admin.add_argument("--phone", required=True)
     admin.add_argument("--name", required=True)
     admin.add_argument("--synthetic", action="store_true")
+    regions = sub.add_parser("import-regions", help="Approved region boundaries as WGS84 GeoJSON with UZ-… codes")
+    regions.add_argument("--file", type=Path, required=True, help="- reads standard input")
+    regions.add_argument("--source", required=True, help="Who issued or approved the boundaries")
+    organization = sub.add_parser("create-organization", help="An organization employees can belong to")
+    organization.add_argument("--name", required=True)
     args = parser.parse_args()
     with SessionLocal() as db:
         if args.command == "seed-demo":
@@ -27,6 +69,22 @@ def main():
             seed_catalog(db)
             db.commit()
             result = {"status": "catalog_seeded"}
+        elif args.command == "import-regions":
+            text = sys.stdin.read() if str(args.file) == "-" else args.file.read_text()
+            try:
+                result = import_regions(db, json.loads(text), args.source)
+            except (ValueError, KeyError) as problem:
+                parser.error(str(problem))
+        elif args.command == "create-organization":
+            row = db.scalar(select(Organization).where(Organization.name == args.name))
+            status = "exists" if row else "created"
+            if row is None:
+                row = Organization(name=args.name, is_synthetic=False)
+                db.add(row)
+                db.flush()
+                db.add(AuditLog(action="organization.created", target_type="organization", target_id=row.id))
+                db.commit()
+            result = {"id": row.id, "status": status}
         else:
             phone = PhoneRequest(phone=args.phone).phone
             if db.scalar(select(User.id).where(User.phone == phone)):

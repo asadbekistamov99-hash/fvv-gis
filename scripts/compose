@@ -3,4 +3,9 @@ set -euo pipefail
 project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 runtime_args=()
 if [[ -f "$project_root/.env.runtime" ]]; then runtime_args=(--env-file "$project_root/.env.runtime"); fi
-exec docker compose --env-file "$project_root/.env" "${runtime_args[@]}" -f "$project_root/infrastructure/docker/compose.yml" "$@"
+app_env="$(sed -n 's/^APP_ENV=//p' "$project_root/.env")"
+override=()
+case "$app_env" in
+  staging|production) override=(-f "$project_root/infrastructure/deployment/compose.$app_env.yml") ;;
+esac
+exec docker compose --env-file "$project_root/.env" "${runtime_args[@]}" -f "$project_root/infrastructure/docker/compose.yml" "${override[@]}" "$@"

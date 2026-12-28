@@ -14,6 +14,7 @@ import {
   RegionEntity,
   SyncOperationEntity,
   UserAccountEntity,
+  canAccountManageReports,
   isAccountAdmin,
   isAccountEmployee,
   isIncident,
@@ -25,11 +26,15 @@ import { reportNumber, toIncident } from '../core/reports';
 import { AuthSession, adminSession, userSession } from '../core/authSession';
 import { ApiError } from '../core/apiClient';
 import { L10n, apiErrorText } from '../core/localization';
-import { OfflineAreaRecord, OfflineTileEstimator } from '../core/offlineMapManager';
+import { OfflineAreaRecord } from '../core/offlineMapManager';
+import { setMapCacheOnly } from '../core/offlineTiles';
+import { useOfflineAreas } from './useOfflineAreas';
 import {
   approveAndPublish,
+  archive,
   loadPublicObjects,
   loadRegistry,
+  publishOnPublicMap,
   pushEdit,
   returnForCorrection,
   submitForReview,
@@ -148,7 +153,6 @@ interface AppContextValue {
   syncQueue: SyncOperationEntity[];
   notifications: NotificationEntity[];
   savedOfflineAreas: OfflineAreaRecord[];
-  creatingOfflineArea: boolean;
   adminUnlocked: boolean;
 
   clearMessage: () => void;
@@ -157,7 +161,6 @@ interface AppContextValue {
   setDarkTheme: (dark: boolean) => void;
   setOfflineMode: (offline: boolean) => void;
   renewLease: () => void;
-  expireLeaseForTesting: () => void;
 
   /** Loads what an employee needs right after signing in: the registry and the operational grant. */
   completeSignIn: () => Promise<void>;
@@ -172,6 +175,9 @@ interface AppContextValue {
   submitObjectForReview: (objectId: string) => void;
   approveObject: (objectId: string) => void;
   returnObject: (objectId: string, reason: string) => void;
+  /** Shows a published object to citizens. */
+  publishForCitizens: (objectId: string) => void;
+  archiveObject: (objectId: string) => void;
   /** False when the inspection was not accepted; the reason has then been shown. */
   addInspection: (params: InspectionParams) => Promise<boolean>;
 
@@ -198,13 +204,17 @@ interface AppContextValue {
     bounds: GeoBounds;
     minZoom: number;
     maxZoom: number;
-    onComplete: (area: OfflineAreaRecord) => void;
   }) => void;
   toggleOfflineAreaPauseResume: (areaId: number) => void;
   deleteOfflineArea: (areaId: number, onDeleted: () => void) => void;
 
   lockAdminPanel: () => void;
   updateCitizenReportStatus: (reportId: string, status: string, resolution: string | null) => void;
+}
+
+/** The session that may handle citizens' reports: the open admin panel, else a supervisor's own. */
+export function reportsSession(): AuthSession | null {
+  return [adminSession, userSession].find((s) => canAccountManageReports(s.getAccount())) ?? null;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -214,6 +224,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const userAccount = useSyncExternalStore(userSession.subscribe, userSession.getAccount);
   const adminAccount = useSyncExternalStore(adminSession.subscribe, adminSession.getAccount);
   const adminUnlocked = isAccountAdmin(adminAccount);
+  const managesReports = adminUnlocked || canAccountManageReports(userAccount);
   const account = adminUnlocked ? adminAccount : userAccount;
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [isNetworkConnected, setIsNetworkConnected] = useState<boolean>(() =>
@@ -221,7 +232,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const [syncing, setSyncing] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [creatingOfflineArea, setCreatingOfflineArea] = useState(false);
 
   const persistStoreSafely = useCallback((snapshot: StoreSnapshot): boolean => {
     const saved = saveStore(snapshot);
@@ -423,37 +433,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ]
   );
 
-  // Simulate progressive tile downloads for active offline regions
-  useEffect(() => {
-    const hasActive = store.offlineAreas.some((a) => a.isActive && !a.isComplete);
-    if (!hasActive) return;
-    const timer = window.setInterval(() => {
-      const completedNames: OfflineAreaRecord[] = [];
-      updateStore((prev) => {
-        const updatedAreas = prev.offlineAreas.map((area) => {
-          if (!area.isActive || area.isComplete) return area;
-          const step = Math.max(1, Math.ceil(area.requiredResources / 6));
-          const nextCompleted = Math.min(area.requiredResources, area.completedResources + step);
-          const done = nextCompleted >= area.requiredResources;
-          const updated: OfflineAreaRecord = {
-            ...area,
-            completedResources: nextCompleted,
-            completedBytes: OfflineTileEstimator.estimateBytes(nextCompleted),
-            isComplete: done,
-            isActive: !done,
-          };
-          if (done) completedNames.push(updated);
-          return updated;
-        });
-        return { ...prev, offlineAreas: updatedAreas };
-      });
-      if (completedNames.length > 0) {
-        const first = completedNames[0];
-        setMessage(`${first.name} · ${L10n.text(store.preferences.locale, 'downloadCompletedMsg')}`);
-      }
-    }, 450);
-    return () => window.clearInterval(timer);
-  }, [store.offlineAreas, store.preferences.locale, updateStore]);
+  const offlineAreaActions = useOfflineAreas(
+    store.offlineAreas,
+    store.preferences.locale,
+    updateStore,
+    setMessage
+  );
+
+  useEffect(() => setMapCacheOnly(store.preferences.offlineMode), [store.preferences.offlineMode]);
 
   const registryObjects = adminUnlocked
     ? adminObjects
@@ -722,10 +709,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const refreshManagedReports = useCallback(
     (): Promise<void> =>
       oneReportRequest(async () => {
-        const adminId = adminSession.getAccount()?.id;
-        if (!adminId) return;
-        const reports = await loadManagedReports(adminSession);
-        if (adminSession.getAccount()?.id === adminId) setManagedReports(reports);
+        const session = reportsSession();
+        const managerId = session?.getAccount()?.id;
+        if (!session || !managerId) return;
+        const reports = await loadManagedReports(session);
+        if (reportsSession()?.getAccount()?.id === managerId) setManagedReports(reports);
       }),
     [oneReportRequest]
   );
@@ -749,15 +737,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showApiError(err);
     }
   }, [isEmployee, refreshRegistry, setOfflineMode, showApiError, store.preferences.locale]);
-
-  const expireLeaseForTesting = useCallback(() => {
-    const now = Date.now();
-    updateStore((prev) => ({
-      ...prev,
-      preferences: { ...prev.preferences, leaseExpiresAtMs: now - 1000 },
-    }));
-    setNowMs(now);
-  }, [updateStore]);
 
   const completeSignIn = useCallback(async () => {
     try {
@@ -785,7 +764,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const refresh = () => {
       if (document.hidden) return;
       if (personalOwnerId) refreshPersonalData().catch(() => undefined);
-      if (adminUnlocked) refreshManagedReports().catch(() => undefined);
+      if (managesReports) refreshManagedReports().catch(() => undefined);
       if (isEmployee) refreshRoutes().catch(() => undefined);
     };
     refresh();
@@ -799,6 +778,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     adminUnlocked,
     isEffectiveOffline,
     isEmployee,
+    managesReports,
     personalOwnerId,
     refreshManagedReports,
     refreshPersonalData,
@@ -971,6 +951,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         returnForCorrection(session, object, reason)
       ),
     [runReviewStep]
+  );
+
+  const publishForCitizens = useCallback(
+    async (objectId: string) => {
+      await runReviewStep(objectId, 'objectOnPublicMapMsg', publishOnPublicMap);
+      refreshPublicObjects().catch(() => undefined);
+    },
+    [refreshPublicObjects, runReviewStep]
+  );
+
+  const archiveObject = useCallback(
+    async (objectId: string) => {
+      await runReviewStep(objectId, 'objectArchivedMsg', archive);
+      // The registry no longer lists it, nor does the citizens' map.
+      refreshRegistry().catch(() => undefined);
+      refreshPublicObjects().catch(() => undefined);
+    },
+    [refreshPublicObjects, refreshRegistry, runReviewStep]
   );
 
   const addInspection = useCallback(
@@ -1209,70 +1207,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [allObjects, incidents, store.syncedIds, syncQueue]
   );
 
-  const startOfflineAreaDownload = useCallback(
-    (params: {
-      name: string;
-      bounds: GeoBounds;
-      minZoom: number;
-      maxZoom: number;
-      onComplete: (area: OfflineAreaRecord) => void;
-    }) => {
-      setCreatingOfflineArea(true);
-      const requiredResources = Math.max(
-        1,
-        OfflineTileEstimator.estimateTileCount(params.bounds, params.minZoom, params.maxZoom)
-      );
-      window.setTimeout(() => {
-        updateStore((prev) => {
-          const newId = prev.nextOfflineAreaId;
-          const record: OfflineAreaRecord = {
-            id: newId,
-            name: params.name,
-            bounds: params.bounds,
-            minZoom: params.minZoom,
-            maxZoom: params.maxZoom,
-            completedResources: Math.max(1, Math.floor(requiredResources / 6)),
-            requiredResources,
-            completedBytes: OfflineTileEstimator.estimateBytes(Math.max(1, Math.floor(requiredResources / 6))),
-            isComplete: false,
-            isActive: true,
-            errorMessage: null,
-          };
-          return {
-            ...prev,
-            offlineAreas: [record, ...prev.offlineAreas],
-            nextOfflineAreaId: newId + 1,
-          };
-        });
-        setCreatingOfflineArea(false);
-      }, 220);
-    },
-    [updateStore]
-  );
-
-  const toggleOfflineAreaPauseResume = useCallback(
-    (areaId: number) => {
-      updateStore((prev) => ({
-        ...prev,
-        offlineAreas: prev.offlineAreas.map((a) =>
-          a.id === areaId && !a.isComplete ? { ...a, isActive: !a.isActive } : a
-        ),
-      }));
-    },
-    [updateStore]
-  );
-
-  const deleteOfflineArea = useCallback(
-    (areaId: number, onDeleted: () => void) => {
-      updateStore((prev) => ({
-        ...prev,
-        offlineAreas: prev.offlineAreas.filter((a) => a.id !== areaId),
-      }));
-      onDeleted();
-    },
-    [updateStore]
-  );
-
   const lockAdminPanel = useCallback(() => {
     void adminSession.signOut();
     setMessage(L10n.text(store.preferences.locale, 'adminClosedMsg'));
@@ -1283,7 +1217,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const locale = store.preferences.locale;
       try {
         await oneReportRequest(async () => {
-          const updated = await updateReport(adminSession, reportId, status, resolution?.trim() || null);
+          const session = reportsSession();
+          if (!session) return;
+          const updated = await updateReport(session, reportId, status, resolution?.trim() || null);
           setManagedReports((prev) => prev.map((r) => (r.id === reportId ? updated : r)));
         });
         setMessage(`${reportNumber(reportId)} · ${L10n.text(locale, status)}`);
@@ -1309,7 +1245,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     syncQueue,
     notifications,
     savedOfflineAreas: store.offlineAreas,
-    creatingOfflineArea,
     adminUnlocked,
     clearMessage,
     showMessage,
@@ -1317,7 +1252,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setDarkTheme,
     setOfflineMode,
     renewLease,
-    expireLeaseForTesting,
     completeSignIn,
     updateProfileName,
     logout,
@@ -1328,6 +1262,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     submitObjectForReview,
     approveObject,
     returnObject,
+    publishForCitizens,
+    archiveObject,
     addInspection,
     submitReport,
     requestRoute,
@@ -1339,9 +1275,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     markNotificationRead,
     markAllNotificationsRead,
     getObjectById,
-    startOfflineAreaDownload,
-    toggleOfflineAreaPauseResume,
-    deleteOfflineArea,
+    ...offlineAreaActions,
     lockAdminPanel,
     updateCitizenReportStatus,
   };

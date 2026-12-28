@@ -14,6 +14,7 @@ import { AppLocale, GeoBounds, MapViewport, RegionEntity } from '../types/gis';
 import { localizedRegionName } from '../core/geoUtils';
 import { L10n } from '../core/localization';
 import {
+  MAX_DOWNLOAD_TILES,
   OfflineAreaRecord,
   OfflineTileEstimator,
   TILE_DETAIL_PRESETS,
@@ -28,7 +29,6 @@ interface DownloadAreaSheetProps {
   regions: RegionEntity[];
   currentViewport: MapViewport;
   savedAreas: OfflineAreaRecord[];
-  creatingDownload: boolean;
   selectedAreaMode: DownloadAreaMode;
   selectedRegionId: string | null;
   selectedPreset: TileDetailPreset;
@@ -48,7 +48,6 @@ export const DownloadAreaSheet: React.FC<DownloadAreaSheetProps> = ({
   regions,
   currentViewport,
   savedAreas,
-  creatingDownload,
   selectedAreaMode,
   selectedRegionId,
   selectedPreset,
@@ -71,11 +70,12 @@ export const DownloadAreaSheet: React.FC<DownloadAreaSheetProps> = ({
     () =>
       OfflineTileEstimator.estimateTileCount(
         previewBounds,
-        selectedPreset.minZoom,
         selectedPreset.maxZoom
       ),
     [previewBounds, selectedPreset]
   );
+
+  const tooLarge = estimatedTiles > MAX_DOWNLOAD_TILES;
 
   const estimatedBytes = useMemo(
     () => OfflineTileEstimator.estimateBytes(estimatedTiles),
@@ -192,6 +192,11 @@ export const DownloadAreaSheet: React.FC<DownloadAreaSheetProps> = ({
             {previewBounds.southLat.toFixed(3)}°..{previewBounds.northLat.toFixed(3)}° N ·{' '}
             {previewBounds.westLon.toFixed(3)}°..{previewBounds.eastLon.toFixed(3)}° E
           </p>
+          {tooLarge && (
+            <p data-testid="download_too_large" className="text-xs font-semibold text-[var(--error)]">
+              {L10n.text(locale, 'downloadTooLargeMsg')}
+            </p>
+          )}
           <div className="h-px bg-[var(--outline)]/40" />
           <div className="flex items-center justify-between">
             <div>
@@ -215,14 +220,14 @@ export const DownloadAreaSheet: React.FC<DownloadAreaSheetProps> = ({
 
         <button
           type="button"
-          disabled={creatingDownload}
+          disabled={tooLarge}
           onClick={() => onStartDownload(proposedAreaName)}
           data-testid="download_area_start_button"
           className="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-sm font-bold flex items-center justify-center gap-2 hover:opacity-95 cursor-pointer disabled:opacity-60"
         >
           <Download className="w-4 h-4" />
           <span>
-            {L10n.text(locale, creatingDownload ? 'downloadingTiles' : 'downloadNow')}
+            {L10n.text(locale, 'downloadNow')}
           </span>
         </button>
 
@@ -279,6 +284,10 @@ export const DownloadAreaSheet: React.FC<DownloadAreaSheetProps> = ({
                       </span>
                     )}
                   </div>
+
+                  {area.errorMessage && (
+                    <p className="text-xs font-semibold text-[var(--error)]">{area.errorMessage}</p>
+                  )}
 
                   {(!area.isComplete || area.isActive) && (
                     <div className="w-full h-1.5 rounded-full bg-[var(--outline)]/40 overflow-hidden">

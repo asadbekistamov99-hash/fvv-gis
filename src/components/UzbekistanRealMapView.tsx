@@ -8,34 +8,24 @@ import {
   MapDetailLayer,
   MapViewport,
   MarkerCluster,
-  TrafficCorridor,
-  TransitStopPoint,
 } from '../types/gis';
-import {
-  CYCLING_ROUTES,
-  RELIEF_PEAKS,
-  STREET_VIEW_CORRIDORS,
-  STREET_VIEW_PANORAMAS,
-  TRAFFIC_CORRIDORS,
-  TRANSIT_LINES,
-  TRANSIT_STATIONS,
-  trafficColorHex,
-} from '../data/mapLayersData';
 import { boundsToPolygonRing } from '../core/offlineMapManager';
+import { MAP_HOST, PLANET_URL, mapStyleUrl, mapTransformRequest } from '../core/offlineTiles';
+import { geometryParts } from '../core/geoUtils';
 import { statusMapHex } from '../theme/colors';
 
-const STYLE_LIGHT_URL = 'https://tiles.openfreemap.org/styles/liberty';
-const STYLE_DARK_URL = 'https://tiles.openfreemap.org/styles/dark';
-
-export function openFreeMapStyleUrl(darkTheme: boolean): string {
-  return darkTheme ? STYLE_DARK_URL : STYLE_LIGHT_URL;
-}
+/** Name the map styles give to the OpenStreetMap data. */
+const PLANET_SOURCE = 'openmaptiles';
+const ELEVATION_TILES =
+  'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 
 function buildSatelliteStyleSpec(darkTheme: boolean): StyleSpecification {
   return {
     version: 8,
     name: 'FVV Satellite Imagery',
+    glyphs: `${MAP_HOST}fonts/{fontstack}/{range}.pbf`,
     sources: {
+      [PLANET_SOURCE]: { type: 'vector', url: PLANET_URL },
       'esri-world-imagery': {
         type: 'raster',
         tiles: [
@@ -67,7 +57,7 @@ function resolveMapStyle(
   if (baseMapType === 'satellite') {
     return buildSatelliteStyleSpec(darkTheme);
   }
-  return openFreeMapStyleUrl(darkTheme);
+  return mapStyleUrl(darkTheme);
 }
 
 function canvasZoomToMapLibre(canvasZoom: number): number {
@@ -83,32 +73,33 @@ function buildGeometryGeoJson(markers: GisRegistryItem[]): GeoJSON.FeatureCollec
   const features: GeoJSON.Feature[] = [];
   for (const item of markers) {
     const color = statusMapHex(item.operationalStatus);
-    const geom = item.parsedGeometry;
-    if (geom.type === 'LineString' && geom.points.length >= 2) {
-      features.push({
-        type: 'Feature',
-        properties: { color, id: item.id },
-        geometry: {
-          type: 'LineString',
-          coordinates: geom.points.map((p) => [p.lon, p.lat]),
-        },
-      });
-    } else if (geom.type === 'Polygon') {
-      const rings = geom.rings
-        .filter((r) => r.length >= 3)
-        .map((r) => {
-          const closed =
-            r[0].lat === r[r.length - 1].lat && r[0].lon === r[r.length - 1].lon
-              ? r
-              : [...r, r[0]];
-          return closed.map((p) => [p.lon, p.lat]);
-        });
-      if (rings.length > 0) {
+    for (const geom of geometryParts(item.parsedGeometry)) {
+      if (geom.type === 'LineString' && geom.points.length >= 2) {
         features.push({
           type: 'Feature',
           properties: { color, id: item.id },
-          geometry: { type: 'Polygon', coordinates: rings },
+          geometry: {
+            type: 'LineString',
+            coordinates: geom.points.map((p) => [p.lon, p.lat]),
+          },
         });
+      } else if (geom.type === 'Polygon') {
+        const rings = geom.rings
+          .filter((r) => r.length >= 3)
+          .map((r) => {
+            const closed =
+              r[0].lat === r[r.length - 1].lat && r[0].lon === r[r.length - 1].lon
+                ? r
+                : [...r, r[0]];
+            return closed.map((p) => [p.lon, p.lat]);
+          });
+        if (rings.length > 0) {
+          features.push({
+            type: 'Feature',
+            properties: { color, id: item.id },
+            geometry: { type: 'Polygon', coordinates: rings },
+          });
+        }
       }
     }
   }
@@ -137,123 +128,140 @@ function buildMarkersGeoJson(
   };
 }
 
-function buildMapDetailsGeoJson(
+/** Layers of each map detail. All of them come from OpenStreetMap and public elevation data. */
+const DETAIL_LAYERS: Partial<Record<MapDetailLayer, string[]>> = {
+  relief: ['fvv-relief-shade', 'fvv-relief-peaks'],
+  cycling: ['fvv-cycling-lines'],
+  transit: ['fvv-transit-casing', 'fvv-transit-lines', 'fvv-transit-stops', 'fvv-transit-names'],
+};
+
+function addDetailLayers(map: maplibregl.Map) {
+  const hidden = { visibility: 'none' } as const;
+  const firstLabel = map.getStyle().layers.find((layer) => layer.type === 'symbol')?.id;
+  map.addSource('fvv-elevation', {
+    type: 'raster-dem',
+    tiles: [ELEVATION_TILES],
+    encoding: 'terrarium',
+    tileSize: 256,
+    maxzoom: 13,
+    attribution:
+      '<a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank">Terrain Tiles</a>',
+  });
+  map.addLayer(
+    {
+      id: 'fvv-relief-shade',
+      type: 'hillshade',
+      source: 'fvv-elevation',
+      layout: hidden,
+      paint: { 'hillshade-exaggeration': 0.6 },
+    },
+    firstLabel
+  );
+  const planet = { source: PLANET_SOURCE, layout: { ...hidden } } as const;
+  const lines = { ...hidden, 'line-cap': 'round', 'line-join': 'round' } as const;
+  const isRail: maplibregl.FilterSpecification = [
+    'all',
+    ['in', ['get', 'class'], ['literal', ['rail', 'transit']]],
+    ['!', ['has', 'service']],
+  ];
+  const isStop: maplibregl.FilterSpecification = [
+    'in',
+    ['get', 'class'],
+    ['literal', ['railway', 'bus']],
+  ];
+  map.addLayer({
+    ...planet,
+    id: 'fvv-relief-peaks',
+    type: 'symbol',
+    'source-layer': 'mountain_peak',
+    layout: {
+      ...hidden,
+      'text-field': [
+        'concat',
+        '▲ ',
+        ['coalesce', ['get', 'name'], ''],
+        ['case', ['has', 'ele'], ['concat', '\n', ['get', 'ele'], ' m'], ''],
+      ],
+      'text-font': ['Noto Sans Bold'],
+      'text-size': 11,
+    },
+    paint: { 'text-color': '#713F12', 'text-halo-color': '#FEF9C3', 'text-halo-width': 1.5 },
+  });
+  map.addLayer({
+    ...planet,
+    id: 'fvv-cycling-lines',
+    type: 'line',
+    'source-layer': 'transportation',
+    filter: ['any', ['==', ['get', 'subclass'], 'cycleway'], ['==', ['get', 'bicycle'], 'designated']],
+    layout: lines,
+    paint: { 'line-color': '#16A34A', 'line-width': 4, 'line-dasharray': [3, 1.5] },
+  });
+  map.addLayer({
+    ...planet,
+    id: 'fvv-transit-casing',
+    type: 'line',
+    'source-layer': 'transportation',
+    filter: isRail,
+    layout: lines,
+    paint: { 'line-color': '#FFFFFF', 'line-width': 5, 'line-opacity': 0.7 },
+  });
+  map.addLayer({
+    ...planet,
+    id: 'fvv-transit-lines',
+    type: 'line',
+    'source-layer': 'transportation',
+    filter: isRail,
+    layout: lines,
+    paint: {
+      'line-color': ['match', ['get', 'class'], 'transit', '#DC2626', '#2563EB'],
+      'line-width': 3,
+    },
+  });
+  map.addLayer({
+    ...planet,
+    id: 'fvv-transit-stops',
+    type: 'circle',
+    'source-layer': 'poi',
+    filter: isStop,
+    paint: {
+      'circle-color': ['match', ['get', 'class'], 'railway', '#DC2626', '#0D9488'],
+      'circle-radius': ['match', ['get', 'class'], 'railway', 6, 4],
+      'circle-stroke-width': 2,
+      'circle-stroke-color': '#FFFFFF',
+    },
+  });
+  map.addLayer({
+    ...planet,
+    id: 'fvv-transit-names',
+    type: 'symbol',
+    'source-layer': 'poi',
+    filter: isStop,
+    layout: {
+      ...hidden,
+      'text-field': ['coalesce', ['get', 'name'], ''],
+      'text-font': ['Noto Sans Regular'],
+      'text-size': 11,
+      'text-offset': [0, 0.9],
+      'text-anchor': 'top',
+      'text-optional': true,
+    },
+    paint: { 'text-color': '#0F172A', 'text-halo-color': '#FFFFFF', 'text-halo-width': 1.5 },
+  });
+}
+
+function showDetailLayers(
+  map: maplibregl.Map,
   baseMapType: BaseMapType,
   activeDetails: Set<MapDetailLayer>
-): GeoJSON.FeatureCollection {
-  const features: GeoJSON.Feature[] = [];
-
-  if (activeDetails.has('relief') || baseMapType === 'terrain') {
-    RELIEF_PEAKS.forEach((peak) => {
-      features.push({
-        type: 'Feature',
-        properties: { kind: 'relief_zone', elevationM: peak.elevationM },
-        geometry: {
-          type: 'Polygon',
-          coordinates: [peak.contourRing.map((p) => [p.lon, p.lat])],
-        },
-      });
-      features.push({
-        type: 'Feature',
-        properties: {
-          kind: 'relief_peak',
-          label: `${peak.elevationM}m`,
-        },
-        geometry: {
-          type: 'Point',
-          coordinates: [peak.point.lon, peak.point.lat],
-        },
-      });
-    });
+) {
+  // While the base map is being changed, the new map does not have the layers yet.
+  if (!map.getLayer('fvv-transit-names')) return;
+  for (const [detail, layers] of Object.entries(DETAIL_LAYERS)) {
+    const isOn =
+      activeDetails.has(detail as MapDetailLayer) ||
+      (detail === 'relief' && baseMapType === 'terrain');
+    layers.forEach((id) => map.setLayoutProperty(id, 'visibility', isOn ? 'visible' : 'none'));
   }
-
-  if (activeDetails.has('cycling')) {
-    CYCLING_ROUTES.forEach((route) => {
-      features.push({
-        type: 'Feature',
-        properties: { kind: 'cycling_route', id: route.id },
-        geometry: {
-          type: 'LineString',
-          coordinates: route.points.map((p) => [p.lon, p.lat]),
-        },
-      });
-    });
-  }
-
-  if (activeDetails.has('transit')) {
-    TRANSIT_LINES.forEach((line) => {
-      features.push({
-        type: 'Feature',
-        properties: {
-          kind: 'transit_line',
-          id: line.id,
-          color: line.colorHex,
-          mode: line.mode,
-        },
-        geometry: {
-          type: 'LineString',
-          coordinates: line.points.map((p) => [p.lon, p.lat]),
-        },
-      });
-    });
-    TRANSIT_STATIONS.forEach((st) => {
-      features.push({
-        type: 'Feature',
-        properties: {
-          kind: 'transit_station',
-          id: st.id,
-          color: st.colorHex,
-          badge: st.mode === 'metro' ? 'M' : st.mode === 'rail' ? 'R' : 'B',
-        },
-        geometry: {
-          type: 'Point',
-          coordinates: [st.point.lon, st.point.lat],
-        },
-      });
-    });
-  }
-
-  if (activeDetails.has('traffic')) {
-    TRAFFIC_CORRIDORS.forEach((corridor) => {
-      features.push({
-        type: 'Feature',
-        properties: {
-          kind: 'traffic_line',
-          id: corridor.id,
-          color: trafficColorHex(corridor.level),
-        },
-        geometry: {
-          type: 'LineString',
-          coordinates: corridor.points.map((p) => [p.lon, p.lat]),
-        },
-      });
-    });
-  }
-
-  if (activeDetails.has('streetView')) {
-    STREET_VIEW_CORRIDORS.forEach((pts, idx) => {
-      features.push({
-        type: 'Feature',
-        properties: { kind: 'street_view_corridor', id: `sv_corr_${idx}` },
-        geometry: {
-          type: 'LineString',
-          coordinates: pts.map((p) => [p.lon, p.lat]),
-        },
-      });
-    });
-    STREET_VIEW_PANORAMAS.forEach((pano) => {
-      features.push({
-        type: 'Feature',
-        properties: { kind: 'street_view_spot', id: pano.id },
-        geometry: {
-          type: 'Point',
-          coordinates: [pano.point.lon, pano.point.lat],
-        },
-      });
-    });
-  }
-
-  return { type: 'FeatureCollection', features };
 }
 
 function buildOverlayGeoJson(params: {
@@ -365,9 +373,7 @@ interface UzbekistanRealMapViewProps {
   onClusterTap: (cluster: MarkerCluster) => void;
   onMapTap: ((pt: GeoPoint) => void) | null;
   onMapLongPress: ((pt: GeoPoint) => void) | null;
-  onTrafficCorridorTap?: (corridor: TrafficCorridor) => void;
-  onTransitStopTap?: (station: TransitStopPoint) => void;
-  onStreetViewTap?: (point: GeoPoint) => void;
+  onTransitStopTap?: (name: string, kind: 'rail' | 'bus') => void;
   onMapLoadFailed: () => void;
 }
 
@@ -395,9 +401,7 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
   onClusterTap,
   onMapTap,
   onMapLongPress,
-  onTrafficCorridorTap,
   onTransitStopTap,
-  onStreetViewTap,
   onMapLoadFailed,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -425,9 +429,7 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
     onClusterTap,
     onMapTap,
     onMapLongPress,
-    onTrafficCorridorTap,
     onTransitStopTap,
-    onStreetViewTap,
     onViewportChange,
     onMapLoadFailed,
   });
@@ -451,9 +453,7 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
     onClusterTap,
     onMapTap,
     onMapLongPress,
-    onTrafficCorridorTap,
     onTransitStopTap,
-    onStreetViewTap,
     onViewportChange,
     onMapLoadFailed,
   };
@@ -477,6 +477,7 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
           [75.5, 47.5],
         ],
         attributionControl: { compact: false },
+        transformRequest: mapTransformRequest,
       });
     } catch {
       propsRef.current.onMapLoadFailed();
@@ -487,7 +488,6 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
 
     const installLayers = () => {
       const p = propsRef.current;
-      const detailsData = buildMapDetailsGeoJson(p.baseMapType, p.activeDetails);
       const geomData = buildGeometryGeoJson(p.markers);
       const markersData = buildMarkersGeoJson(p.markers, p.selectedMarkerId);
       const overlayData = buildOverlayGeoJson({
@@ -500,107 +500,7 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
         savedAreaBounds: p.savedAreaBounds,
       });
 
-      if (!map.getSource('fvv-map-details-source')) {
-        map.addSource('fvv-map-details-source', { type: 'geojson', data: detailsData });
-        map.addLayer({
-          id: 'fvv-relief-zones-fill',
-          type: 'fill',
-          source: 'fvv-map-details-source',
-          filter: ['==', ['get', 'kind'], 'relief_zone'],
-          paint: { 'fill-color': '#65A30D', 'fill-opacity': 0.14 },
-        });
-        map.addLayer({
-          id: 'fvv-relief-zones-line',
-          type: 'line',
-          source: 'fvv-map-details-source',
-          filter: ['==', ['get', 'kind'], 'relief_zone'],
-          paint: { 'line-color': '#84CC16', 'line-width': 1.5, 'line-dasharray': [4, 3] },
-        });
-        map.addLayer({
-          id: 'fvv-relief-peaks',
-          type: 'circle',
-          source: 'fvv-map-details-source',
-          filter: ['==', ['get', 'kind'], 'relief_peak'],
-          paint: {
-            'circle-color': '#854D0E',
-            'circle-radius': 5.5,
-            'circle-stroke-width': 1.5,
-            'circle-stroke-color': '#FEF08A',
-          },
-        });
-        map.addLayer({
-          id: 'fvv-cycling-lines',
-          type: 'line',
-          source: 'fvv-map-details-source',
-          filter: ['==', ['get', 'kind'], 'cycling_route'],
-          layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': '#16A34A', 'line-width': 4, 'line-dasharray': [3, 1.5] },
-        });
-        map.addLayer({
-          id: 'fvv-transit-lines',
-          type: 'line',
-          source: 'fvv-map-details-source',
-          filter: ['==', ['get', 'kind'], 'transit_line'],
-          layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': ['get', 'color'], 'line-width': 4.5, 'line-opacity': 0.88 },
-        });
-        map.addLayer({
-          id: 'fvv-traffic-casing',
-          type: 'line',
-          source: 'fvv-map-details-source',
-          filter: ['==', ['get', 'kind'], 'traffic_line'],
-          layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': '#0F172A', 'line-width': 7, 'line-opacity': 0.5 },
-        });
-        map.addLayer({
-          id: 'fvv-traffic-lines',
-          type: 'line',
-          source: 'fvv-map-details-source',
-          filter: ['==', ['get', 'kind'], 'traffic_line'],
-          layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': ['get', 'color'], 'line-width': 4.2 },
-        });
-        map.addLayer({
-          id: 'fvv-streetview-casing',
-          type: 'line',
-          source: 'fvv-map-details-source',
-          filter: ['==', ['get', 'kind'], 'street_view_corridor'],
-          layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': '#0369A1', 'line-width': 7.5, 'line-opacity': 0.55 },
-        });
-        map.addLayer({
-          id: 'fvv-streetview-lines',
-          type: 'line',
-          source: 'fvv-map-details-source',
-          filter: ['==', ['get', 'kind'], 'street_view_corridor'],
-          layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': '#38BDF8', 'line-width': 4 },
-        });
-        map.addLayer({
-          id: 'fvv-streetview-spots',
-          type: 'circle',
-          source: 'fvv-map-details-source',
-          filter: ['==', ['get', 'kind'], 'street_view_spot'],
-          paint: {
-            'circle-color': '#0EA5E9',
-            'circle-radius': 6.5,
-            'circle-stroke-width': 2.5,
-            'circle-stroke-color': '#FFFFFF',
-          },
-        });
-        map.addLayer({
-          id: 'fvv-transit-stops',
-          type: 'circle',
-          source: 'fvv-map-details-source',
-          filter: ['==', ['get', 'kind'], 'transit_station'],
-          paint: {
-            'circle-color': ['get', 'color'],
-            'circle-radius': 6,
-            'circle-stroke-width': 2,
-            'circle-stroke-color': '#FFFFFF',
-          },
-        });
-      }
+      if (!map.getSource('fvv-elevation')) addDetailLayers(map);
 
       if (!map.getSource('fvv-geometries-source')) {
         map.addSource('fvv-geometries-source', { type: 'geojson', data: geomData });
@@ -659,6 +559,7 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
           filter: ['has', 'point_count'],
           layout: {
             'text-field': ['to-string', ['get', 'point_count']],
+            'text-font': ['Noto Sans Bold'],
             'text-size': 13,
             'text-ignore-placement': true,
             'text-allow-overlap': true,
@@ -798,9 +699,14 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
       setStyleLoaded(true);
     };
 
-    map.on('style.load', installLayers);
+    let styleArrived = false;
+    map.on('style.load', () => {
+      styleArrived = true;
+      installLayers();
+    });
+    // Without its style there is no map; a single missing tile only leaves a gap.
     map.on('error', () => {
-      if (!map.isStyleLoaded()) {
+      if (!styleArrived) {
         propsRef.current.onMapLoadFailed();
       }
     });
@@ -881,36 +787,15 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
         }
       }
 
-      // If Street View mode is active, clicking the map opens 360 Street View at that spot
-      if (p.activeDetails.has('streetView') && p.onStreetViewTap) {
-        p.onStreetViewTap({ lat: e.lngLat.lat, lon: e.lngLat.lng });
+      const [stop] = map.getLayer('fvv-transit-stops')
+        ? map.queryRenderedFeatures(e.point, { layers: ['fvv-transit-stops'] })
+        : [];
+      if (stop?.properties.name && p.onTransitStopTap) {
+        p.onTransitStopTap(
+          stop.properties.name as string,
+          stop.properties.class === 'railway' ? 'rail' : 'bus'
+        );
         return;
-      }
-
-      // Check transit station click
-      if (p.onTransitStopTap && map.getLayer('fvv-transit-stops')) {
-        const stHits = map.queryRenderedFeatures(e.point, { layers: ['fvv-transit-stops'] });
-        const stId = stHits[0]?.properties?.id as string | undefined;
-        if (stId) {
-          const st = TRANSIT_STATIONS.find((s) => s.id === stId);
-          if (st) {
-            p.onTransitStopTap(st);
-            return;
-          }
-        }
-      }
-
-      // Check traffic corridor click
-      if (p.onTrafficCorridorTap && map.getLayer('fvv-traffic-lines')) {
-        const trHits = map.queryRenderedFeatures(e.point, { layers: ['fvv-traffic-lines'] });
-        const trId = trHits[0]?.properties?.id as string | undefined;
-        if (trId) {
-          const corr = TRAFFIC_CORRIDORS.find((c) => c.id === trId);
-          if (corr) {
-            p.onTrafficCorridorTap(corr);
-            return;
-          }
-        }
       }
 
       if (p.onMapTap) {
@@ -936,13 +821,10 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !styleLoaded) return;
-    const detailsSrc = map.getSource('fvv-map-details-source') as
-      | maplibregl.GeoJSONSource
-      | undefined;
     const geomSrc = map.getSource('fvv-geometries-source') as maplibregl.GeoJSONSource | undefined;
     const markerSrc = map.getSource('fvv-markers-source') as maplibregl.GeoJSONSource | undefined;
     const overlaySrc = map.getSource('fvv-overlay-source') as maplibregl.GeoJSONSource | undefined;
-    detailsSrc?.setData(buildMapDetailsGeoJson(baseMapType, activeDetails));
+    showDetailLayers(map, baseMapType, activeDetails);
     geomSrc?.setData(buildGeometryGeoJson(markers));
     markerSrc?.setData(buildMarkersGeoJson(markers, selectedMarkerId));
     overlaySrc?.setData(

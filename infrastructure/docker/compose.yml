@@ -78,6 +78,11 @@ services:
       RETENTION_LEDGER_DIRECTORY: /app/retention-ledger
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/api/v1/public/config', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
     depends_on:
       db:
         condition: service_healthy
@@ -103,12 +108,37 @@ services:
       - retention_ledger:/app/retention-ledger
     profiles: ["jobs"]
     restart: unless-stopped
+  maintenance:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/api.Dockerfile
+    environment: *application_environment
+    command: ["python", "-m", "app.worker", "--maintenance"]
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - uploads:/app/uploads
+      - retention_ledger:/app/retention-ledger
+    profiles: ["jobs"]
+    restart: unless-stopped
   storage:
     image: chrislusf/seaweedfs:4.52
     command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json", "-ip=storage"]
     volumes:
       - object_data:/data
-      - ../../.secrets/s3.json:/etc/seaweedfs/s3.json:ro
+    configs:
+      - source: s3_identities
+        target: /etc/seaweedfs/s3.json
+        # The service drops root; the file exists only inside its container.
+        mode: 0444
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://storage:8333/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+    ports:
+      - "127.0.0.1:${STORAGE_PORT:-8333}:8333"
     profiles: ["storage"]
     restart: unless-stopped
   martin:
@@ -122,7 +152,7 @@ services:
     profiles: ["maps"]
     restart: unless-stopped
   osrm:
-    image: ghcr.io/project-osrm/osrm-backend:v26.11.0
+    image: ghcr.io/project-osrm/osrm-backend:v26.11.0-debian
     command: ["osrm-routed", "--algorithm", "mld", "/data/uzbekistan-latest.osrm"]
     volumes:
       - ../../data/routing:/data:ro
@@ -151,6 +181,18 @@ services:
       - api
     profiles: ["gateway"]
     restart: unless-stopped
+configs:
+  s3_identities:
+    content: |
+      {"identities": [
+        {"name": "application",
+         "credentials": [{"accessKey": "${S3_ACCESS_KEY:-}", "secretKey": "${S3_SECRET_KEY:-}"}],
+         "actions": ["Read:${S3_BUCKET:-fvv-private}", "Write:${S3_BUCKET:-fvv-private}",
+                     "List:${S3_BUCKET:-fvv-private}", "Tagging:${S3_BUCKET:-fvv-private}"]},
+        {"name": "storage-operator",
+         "credentials": [{"accessKey": "${S3_ADMIN_ACCESS_KEY:-}", "secretKey": "${S3_ADMIN_SECRET_KEY:-}"}],
+         "actions": ["Admin"]}
+      ]}
 volumes:
   postgres_data:
   redis_data:

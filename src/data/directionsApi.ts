@@ -1,0 +1,51 @@
+import { callApi } from '../core/apiClient';
+import { GeoUtils } from '../core/geoUtils';
+import { RouteStep } from '../core/routeSteps';
+import { GeoPoint, GisRegistryItem } from '../types/gis';
+
+export interface RoadDirections {
+  points: GeoPoint[];
+  steps: RouteStep[];
+  distanceM: number;
+  durationS: number;
+  /** Date of the road data, or "unknown". */
+  sourceDate: string;
+}
+
+/** The fastest car route on real roads, from the server's routing service. */
+export async function loadDirections(origin: GeoPoint, destination: GeoPoint): Promise<RoadDirections> {
+  const point = ({ lat, lon }: GeoPoint) => ({ lat, lon });
+  const route = await callApi<{
+    geometry: { coordinates: [number, number][] };
+    steps: RouteStep[];
+    distance_m: number;
+    duration_s: number;
+    source_date: string;
+  }>('/public/directions', {
+    method: 'POST',
+    body: { origin: point(origin), destination: point(destination) },
+  });
+  return {
+    points: route.geometry.coordinates.map(([lon, lat]) => ({ lat, lon })),
+    steps: route.steps,
+    distanceM: route.distance_m,
+    durationS: route.duration_s,
+    sourceDate: route.source_date,
+  };
+}
+
+const HAZARD_DISTANCE_M = 150;
+
+/** Registered objects out of order next to the road. */
+export function hazardsAlong(
+  points: GeoPoint[],
+  markers: GisRegistryItem[],
+  destinationId: string
+): GisRegistryItem[] {
+  return markers.filter(
+    (m) =>
+      m.id !== destinationId &&
+      (m.operationalStatus === 'faulty' || m.operationalStatus === 'temporarily_unavailable') &&
+      GeoUtils.distanceFromLineMeters(m.markerCoordinate, points) <= HAZARD_DISTANCE_M
+  );
+}

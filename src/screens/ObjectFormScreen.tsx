@@ -10,7 +10,7 @@ import {
   Save,
   Trash2,
 } from 'lucide-react';
-import { GeoUtils, allGeometryPoints, localizedCategoryName, localizedRegionName } from '../core/geoUtils';
+import { GeoUtils, allGeometryPoints, localizedCategoryName, localizedRegionName, representativePoint } from '../core/geoUtils';
 import {
   applyPassportFields,
   parsePassport,
@@ -47,16 +47,26 @@ export const ObjectFormScreen: React.FC<{
 
   const [step, setStep] = useState(0);
   const [categoryId, setCategoryId] = useState<string>(categories[0]?.id ?? 'fire_hydrant');
-  const [regionId, setRegionId] = useState<string>(regions[0]?.id ?? 'UZ-TK');
+  // Employees write in their own region, so a new object starts there.
+  const [homeRegion] = useState(
+    () => regions.find((r) => r.id === state.account?.regionId) ?? regions[0]
+  );
+  const [regionId, setRegionId] = useState<string>(homeRegion?.id ?? 'UZ-TK');
   const [geomType, setGeomType] = useState<'Point' | 'LineString' | 'Polygon'>('Point');
-  const [vertices, setVertices] = useState<GeoPoint[]>([{ lat: 41.3111, lon: 69.2797 }]);
-  const [latInput, setLatInput] = useState('41.31110');
-  const [lonInput, setLonInput] = useState('69.27970');
+  // The point offered at first: it follows the chosen region until the user places another one.
+  const [offeredPoint, setOfferedPoint] = useState<GeoPoint>({
+    lat: homeRegion?.centerLat ?? 41.3111,
+    lon: homeRegion?.centerLon ?? 69.2797,
+  });
+  const [vertices, setVertices] = useState<GeoPoint[]>([offeredPoint]);
+  const [latInput, setLatInput] = useState(offeredPoint.lat.toFixed(5));
+  const [lonInput, setLonInput] = useState(offeredPoint.lon.toFixed(5));
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [operationalStatus, setOperationalStatus] = useState('working');
   const [accuracyM, setAccuracyM] = useState<number | null>(null);
+  const [isPublic, setIsPublic] = useState(false);
   const [techFields, setTechFields] = useState<Record<string, string>>({});
   const [attachments, setAttachments] = useState<{ filename: string; uriString: string }[]>([]);
   const [saving, setSaving] = useState(false);
@@ -100,6 +110,7 @@ export const ObjectFormScreen: React.FC<{
         if (typeof d.name === 'string') setName(d.name);
         if (typeof d.description === 'string') setDescription(d.description);
         if (typeof d.operationalStatus === 'string') setOperationalStatus(d.operationalStatus);
+        setIsPublic(d.isPublic === true);
         if (d.techFields && typeof d.techFields === 'object') {
           setTechFields(d.techFields as Record<string, string>);
         }
@@ -116,10 +127,16 @@ export const ObjectFormScreen: React.FC<{
       setName(existingObj.name);
       setDescription(existingObj.description);
       setOperationalStatus(existingObj.operationalStatus);
+      setIsPublic(existingObj.sensitivity === 'public');
       setAccuracyM(existingObj.accuracyM);
       const parsed = GeoUtils.parseGeoJson(existingObj.geometryJson);
-      if (!parsed) {
+      if (!parsed || parsed.type === 'MultiLineString' || parsed.type === 'MultiPolygon') {
+        // The form draws one shape; a geometry of several parts is kept unless it is drawn anew.
         setLoaded({ object: existingObj, vertices, geomType });
+        if (parsed) {
+          const { lat, lon } = representativePoint(parsed);
+          setPickerViewport({ centerLat: lat, centerLon: lon, zoom: 7.5 });
+        }
       } else {
         setGeomType(parsed.type);
         let pts = allGeometryPoints(parsed);
@@ -152,6 +169,11 @@ export const ObjectFormScreen: React.FC<{
   const geometryTypes = (['Point', 'LineString', 'Polygon'] as const).filter(
     (t) => t === geomType || !categoryTypes || categoryTypes.includes(t)
   );
+  // A published object keeps its classification, and a stricter one is not for this form to lift.
+  const canClassify =
+    !loaded ||
+    (loaded.object.lifecycle !== 'published' &&
+      ['public', 'internal'].includes(loaded.object.sensitivity));
   const minVertices = geomType === 'Polygon' ? 3 : geomType === 'LineString' ? 2 : 1;
 
   const handleCategoryChange = (nextId: string) => {
@@ -207,6 +229,7 @@ export const ObjectFormScreen: React.FC<{
         name,
         description,
         operationalStatus,
+        isPublic,
         techFields,
       })
     );
@@ -292,6 +315,7 @@ export const ObjectFormScreen: React.FC<{
       operationalStatus,
       passportJson: JSON.stringify(passport),
       accuracyM,
+      sensitivity: canClassify ? (isPublic ? 'public' : 'internal') : undefined,
       attachments,
     });
     setSaving(false);
@@ -378,6 +402,13 @@ export const ObjectFormScreen: React.FC<{
                   const reg = regions.find((r) => r.id === e.target.value);
                   if (reg) {
                     setPickerViewport({ centerLat: reg.centerLat, centerLon: reg.centerLon, zoom: 5.5 });
+                    if (vertices.length === 1 && vertices[0] === offeredPoint) {
+                      const center = { lat: reg.centerLat, lon: reg.centerLon };
+                      setOfferedPoint(center);
+                      setVertices([center]);
+                      setLatInput(center.lat.toFixed(5));
+                      setLonInput(center.lon.toFixed(5));
+                    }
                   }
                 }}
                 data-testid="form_region_select"
@@ -390,6 +421,20 @@ export const ObjectFormScreen: React.FC<{
                 ))}
               </select>
             </div>
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isPublic}
+                disabled={!canClassify}
+                onChange={(e) => setIsPublic(e.target.checked)}
+                data-testid="form_public_checkbox"
+                className="mt-0.5 w-4 h-4 accent-[var(--primary)]"
+              />
+              <span className="text-xs text-[var(--ink)]">
+                <span className="block font-bold">{L10n.text(locale, 'mayBePublic')}</span>
+                <span className="text-[var(--ink-muted)]">{L10n.text(locale, 'mayBePublicHint')}</span>
+              </span>
+            </label>
           </div>
         </SectionCard>
       )}
@@ -397,6 +442,11 @@ export const ObjectFormScreen: React.FC<{
       {step === 1 && (
         <SectionCard title={L10n.text(locale, 'geometry')}>
           <div className="space-y-3.5">
+            {loaded?.object.geometryJson.includes('"Multi') && vertices === loaded.vertices && (
+              <p className="rounded-xl bg-[var(--tertiary-container)] text-[var(--on-tertiary-container)] p-3 text-xs font-semibold">
+                {L10n.text(locale, 'multiGeometryKeptMsg')}
+              </p>
+            )}
             <div className="flex flex-wrap gap-2">
               {geometryTypes.map((t) => {
                 const labelKey = t === 'Point' ? 'point' : t === 'LineString' ? 'line' : 'polygon';

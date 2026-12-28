@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# pg_dump of the database container, so its version always matches the server. Used by backup.py.
+set -euo pipefail
+exec "$(dirname "${BASH_SOURCE[0]}")/compose" exec -T -e PGPASSWORD db pg_dump "$@"

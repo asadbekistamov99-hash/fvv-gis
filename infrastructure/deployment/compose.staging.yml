@@ -7,3 +7,7 @@ services:
     environment:
       APP_ENV: staging
       DEV_OTP_ENABLED: 'false'
+  maintenance:
+    environment:
+      APP_ENV: staging
+      DEV_OTP_ENABLED: 'false'

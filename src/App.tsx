@@ -25,6 +25,7 @@ import { AdminScreen } from './screens/AdminScreen';
 import { AuthScreen } from './screens/AuthScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { InspectionsScreen } from './screens/InspectionsScreen';
+import { ManageReportsScreen } from './screens/ManageReportsScreen';
 import { MapScreen } from './screens/MapScreen';
 import { NotificationsScreen } from './screens/NotificationsScreen';
 import { ObjectFormScreen } from './screens/ObjectFormScreen';
@@ -233,6 +234,8 @@ export const App: React.FC = () => {
         return <ReportScreen onSubmitted={() => setHistory([{ name: 'myReports' }])} />;
       case 'myReports':
         return <MyReportsScreen onNavigate={navigateTo} />;
+      case 'manageReports':
+        return <ManageReportsScreen />;
       case 'inspections':
         return <InspectionsScreen onNavigate={navigateTo} />;
       case 'routes':

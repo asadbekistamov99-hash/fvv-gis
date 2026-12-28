@@ -124,3 +124,19 @@ export async function approveAndPublish(session: AuthSession, object: Infrastruc
   }
   return transition(session, `/infrastructure/${object.id}/publish`, current);
 }
+
+/** The citizens' map gets a copy without the code, passport or author. */
+export async function publishOnPublicMap(session: AuthSession, object: InfrastructureObjectEntity) {
+  await session.request(`/infrastructure/${object.id}/publish-public`, { method: 'POST' });
+  return object;
+}
+
+/** Takes the object out of the registry and off the citizens' map; its history stays on the server. */
+export async function archive(session: AuthSession, object: InfrastructureObjectEntity) {
+  return toObject(
+    await session.request<ServerObject>(`/infrastructure/${object.id}`, {
+      method: 'DELETE',
+      body: { expected_version: object.version },
+    })
+  );
+}

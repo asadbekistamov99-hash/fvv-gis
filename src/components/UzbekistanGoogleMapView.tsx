@@ -18,12 +18,10 @@ import {
   Building2,
   Droplets,
   Flame,
-  Mountain,
   ShieldAlert,
   Zap,
 } from 'lucide-react';
 import {
-  AppLocale,
   BaseMapType,
   GeoBounds,
   GeoPoint,
@@ -34,11 +32,14 @@ import {
   getClusterWorstStatus,
 } from '../types/gis';
 import { canvasZoomToGoogleZoom, googleZoomToCanvasZoom } from '../core/mapsConfig';
-import { RELIEF_PEAKS } from '../data/mapLayersData';
+import { geometryParts } from '../core/geoUtils';
 import { statusMapHex } from '../theme/colors';
 
+/** Google's shared test ID serves until the project has its own map ID. */
+const GOOGLE_MAP_ID =
+  (import.meta.env.VITE_GOOGLE_MAPS_MAP_ID as string | undefined)?.trim() || 'DEMO_MAP_ID';
+
 interface UzbekistanGoogleMapViewProps {
-  locale: AppLocale;
   markers: GisRegistryItem[];
   darkTheme: boolean;
   baseMapType: BaseMapType;
@@ -217,7 +218,6 @@ const NativeLayersAndCameraBridge: React.FC<NativeLayersBridgeProps> = ({
 };
 
 export const UzbekistanGoogleMapView: React.FC<UzbekistanGoogleMapViewProps> = ({
-  locale,
   markers,
   darkTheme,
   baseMapType,
@@ -272,11 +272,11 @@ export const UzbekistanGoogleMapView: React.FC<UzbekistanGoogleMapViewProps> = (
   const polygonGeoms = useMemo(
     () =>
       markers
-        .filter((m) => m.parsedGeometry.type === 'Polygon')
-        .map((m) => {
-          const geom = m.parsedGeometry as { type: 'Polygon'; rings: GeoPoint[][] };
+        .flatMap((m) => geometryParts(m.parsedGeometry).map((geom, part) => ({ m, geom, part })))
+        .flatMap(({ m, geom, part }) => {
+          if (geom.type !== 'Polygon') return [];
           return {
-            id: m.id,
+            id: `${m.id}-${part}`,
             color: statusMapHex(m.operationalStatus),
             paths: geom.rings
               .filter((r) => r.length >= 3)
@@ -289,11 +289,11 @@ export const UzbekistanGoogleMapView: React.FC<UzbekistanGoogleMapViewProps> = (
   const lineGeoms = useMemo(
     () =>
       markers
-        .filter((m) => m.parsedGeometry.type === 'LineString')
-        .map((m) => {
-          const geom = m.parsedGeometry as { type: 'LineString'; points: GeoPoint[] };
+        .flatMap((m) => geometryParts(m.parsedGeometry).map((geom, part) => ({ m, geom, part })))
+        .flatMap(({ m, geom, part }) => {
+          if (geom.type !== 'LineString') return [];
           return {
-            id: m.id,
+            id: `${m.id}-${part}`,
             color: statusMapHex(m.operationalStatus),
             path: geom.points.map((p) => ({ lat: p.lat, lng: p.lon })),
           };
@@ -343,7 +343,7 @@ export const UzbekistanGoogleMapView: React.FC<UzbekistanGoogleMapViewProps> = (
     <div className="w-full h-full relative" data-testid="google_maps_container">
       <GoogleMap
         id="fvv-google-map"
-        mapId="DEMO_MAP_ID"
+        mapId={GOOGLE_MAP_ID}
         internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
         defaultCenter={{ lat: viewport.centerLat, lng: viewport.centerLon }}
         defaultZoom={googleZoom}
@@ -476,26 +476,6 @@ export const UzbekistanGoogleMapView: React.FC<UzbekistanGoogleMapViewProps> = (
             <div className="w-3.5 h-3.5 rounded-full bg-amber-500 border-2 border-white shadow-md -translate-y-1/2" />
           </AdvancedMarker>
         ))}
-
-        {/* Relief Peaks badges when Terrain/Relief detail is active */}
-        {(activeDetails.has('relief') || baseMapType === 'terrain') &&
-          RELIEF_PEAKS.map((peak) => {
-            const label =
-              locale === 'ru' ? peak.nameRu : locale === 'en' ? peak.nameEn : peak.nameUz;
-            return (
-              <AdvancedMarker
-                key={peak.id}
-                position={{ lat: peak.point.lat, lng: peak.point.lon }}
-                title={label}
-                zIndex={15}
-              >
-                <div className="px-2 py-0.5 rounded-lg bg-amber-950/85 border border-amber-300/70 text-[10px] font-bold text-amber-100 shadow-md inline-flex items-center gap-1 whitespace-nowrap">
-                  <Mountain className="w-3 h-3 text-amber-300" />
-                  <span>{peak.elevationM} m</span>
-                </div>
-              </AdvancedMarker>
-            );
-          })}
 
         {/* FVV Registry Markers & Clusters */}
         {clusters.map((cl) => {

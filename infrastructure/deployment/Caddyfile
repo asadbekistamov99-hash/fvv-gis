@@ -6,12 +6,15 @@
         Permissions-Policy "camera=(self), geolocation=(self)"
         X-Frame-Options DENY
         Strict-Transport-Security "max-age=31536000; includeSubDomains"
-        # The map loads OpenFreeMap and Esri tiles; a Google Maps key would need its own hosts here.
-        Content-Security-Policy "default-src 'self'; connect-src 'self' https://tiles.openfreemap.org https://server.arcgisonline.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:; font-src 'self' data:; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+        # The map loads OpenFreeMap, Esri and (for the relief) AWS open terrain tiles; a Google Maps key would need its own hosts here.
+        Content-Security-Policy "default-src 'self'; connect-src 'self' https://tiles.openfreemap.org https://server.arcgisonline.com https://s3.amazonaws.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:; font-src 'self' data:; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
         -Server
     }
     handle /api/* {
-        reverse_proxy api:8000
+        reverse_proxy api:8000 {
+            # Requests wait while an update restarts the API.
+            lb_try_duration 15s
+        }
     }
     handle_path /tiles/style.json {
         root * /srv/map

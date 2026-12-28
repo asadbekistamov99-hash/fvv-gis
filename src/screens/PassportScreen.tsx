@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
+  Globe,
   ArrowLeft,
   Edit3,
   Navigation,
@@ -43,12 +45,15 @@ export const PassportScreen: React.FC<{
     getObjectById,
     registrySession,
     submitObjectForReview,
+    publishForCitizens,
+    archiveObject,
     requestRoute,
     syncQueue,
     showMessage,
   } = useApp();
   const locale = state.locale;
 
+  const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
   const [submitConfirmOpen, setSubmitConfirmOpen] = useState(false);
   const [previewUri, setPreviewUri] = useState<string | null>(null);
 
@@ -269,6 +274,34 @@ export const PassportScreen: React.FC<{
 
         {isRegistryObject && !isQueued && isReviewer && <ReviewActions object={obj} />}
 
+        {isRegistryObject &&
+          !isQueued &&
+          isReviewer &&
+          obj.lifecycle === 'published' &&
+          obj.sensitivity === 'public' && (
+            <button
+              type="button"
+              onClick={() => publishForCitizens(obj.id)}
+              data-testid="passport_publish_public_button"
+              className="flex-1 min-w-[190px] h-12 rounded-xl border border-[var(--primary)] text-[var(--primary)] text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Globe className="w-4 h-4" />
+              <span>{L10n.text(locale, 'publishForCitizens')}</span>
+            </button>
+          )}
+
+        {canEdit && !isQueued && !['submitted', 'under_review'].includes(obj.lifecycle) && (
+          <button
+            type="button"
+            onClick={() => setArchiveConfirmOpen(true)}
+            data-testid="passport_archive_button"
+            className="min-w-[130px] h-12 px-4 rounded-xl border border-[var(--error)] text-[var(--error)] text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Archive className="w-4 h-4" />
+            <span>{L10n.text(locale, 'archiveObject')}</span>
+          </button>
+        )}
+
         {!isQueued && obj.lifecycle === 'published' && (
           <button
             type="button"
@@ -292,6 +325,18 @@ export const PassportScreen: React.FC<{
           setSubmitConfirmOpen(false);
         }}
         onDismiss={() => setSubmitConfirmOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={archiveConfirmOpen}
+        title={L10n.text(locale, 'archiveObject')}
+        body={`${obj.code} · ${obj.name}. ${L10n.text(locale, 'archiveObjectHint')}`}
+        locale={locale}
+        onConfirm={() => {
+          archiveObject(obj.id);
+          setArchiveConfirmOpen(false);
+        }}
+        onDismiss={() => setArchiveConfirmOpen(false)}
       />
 
       <ModalSheet open={Boolean(previewUri)} onClose={() => setPreviewUri(null)} title={L10n.text(locale, 'attachments')}>

@@ -7,6 +7,8 @@ interface MapLayersStripProps {
   locale: AppLocale;
   baseMapType: BaseMapType;
   activeDetails: Set<MapDetailLayer>;
+  /** Live traffic comes only from Google Maps. */
+  hasTraffic: boolean;
   onToggleDetail: (layer: MapDetailLayer) => void;
   onOpenMore: () => void;
 }
@@ -104,6 +106,7 @@ export const MapLayersStrip: React.FC<MapLayersStripProps> = ({
   locale,
   baseMapType,
   activeDetails,
+  hasTraffic,
   onToggleDetail,
   onOpenMore,
 }) => {
@@ -172,7 +175,7 @@ export const MapLayersStrip: React.FC<MapLayersStripProps> = ({
       data-testid="map_layers_strip"
       className="rounded-2xl bg-[var(--surface)]/95 border border-[var(--outline)]/50 shadow-xl backdrop-blur-md px-2.5 py-2 flex items-start gap-2 sm:gap-3"
     >
-      {items.map((item) => (
+      {items.filter((item) => item.id !== 'traffic' || hasTraffic).map((item) => (
         <button
           key={item.id}
           type="button"

@@ -6,11 +6,24 @@ import {
   ParsedGeometry,
   RegionEntity,
   RegistryGeometryType,
+  SimpleGeometry,
   categoryGroupFromId,
   severityFromStatus,
 } from '../types/gis';
 
-export function representativePoint(geom: ParsedGeometry): GeoPoint {
+/** The separate lines or areas of a geometry; a simple one is its own only part. */
+export function geometryParts(geom: ParsedGeometry): SimpleGeometry[] {
+  if (geom.type === 'MultiLineString') {
+    return geom.lines.map((points) => ({ type: 'LineString', points }));
+  }
+  if (geom.type === 'MultiPolygon') {
+    return geom.polygons.map((rings) => ({ type: 'Polygon', rings }));
+  }
+  return [geom];
+}
+
+export function representativePoint(geometry: ParsedGeometry): GeoPoint {
+  const [geom] = geometryParts(geometry);
   if (geom.type === 'Point') return geom.point;
   if (geom.type === 'LineString') {
     return geom.points[Math.floor(geom.points.length / 2)] ?? { lat: 41.299, lon: 69.240 };
@@ -23,10 +36,14 @@ export function representativePoint(geom: ParsedGeometry): GeoPoint {
 }
 
 export function allGeometryPoints(geom: ParsedGeometry): GeoPoint[] {
-  if (geom.type === 'Point') return [geom.point];
-  if (geom.type === 'LineString') return geom.points;
-  return geom.rings.flat();
+  return geometryParts(geom).flatMap((part) => {
+    if (part.type === 'Point') return [part.point];
+    return part.type === 'LineString' ? part.points : part.rings.flat();
+  });
 }
+
+const parseLines = (coords: unknown[], minPoints: number) =>
+  coords.map((line) => parsePointList(line)).filter((points) => points.length >= minPoints);
 
 function parsePointList(arr: unknown): GeoPoint[] {
   if (!Array.isArray(arr)) return [];
@@ -61,10 +78,18 @@ export const GeoUtils = {
         return pts.length < 2 ? null : { type: 'LineString', points: pts };
       }
       if (type === 'Polygon' && Array.isArray(coords)) {
-        const rings = coords
-          .map((ring) => parsePointList(ring))
-          .filter((pts) => pts.length >= 3);
+        const rings = parseLines(coords, 3);
         return rings.length === 0 ? null : { type: 'Polygon', rings };
+      }
+      if (type === 'MultiLineString' && Array.isArray(coords)) {
+        const lines = parseLines(coords, 2);
+        return lines.length === 0 ? null : { type: 'MultiLineString', lines };
+      }
+      if (type === 'MultiPolygon' && Array.isArray(coords)) {
+        const polygons = coords
+          .map((polygon) => (Array.isArray(polygon) ? parseLines(polygon, 3) : []))
+          .filter((rings) => rings.length > 0);
+        return polygons.length === 0 ? null : { type: 'MultiPolygon', polygons };
       }
       return null;
     } catch {
@@ -202,7 +227,7 @@ export function toGisRegistryItem(
   const parsed = GeoUtils.parseGeoJson(obj.geometryJson);
   if (!parsed) return null;
   const geomType: RegistryGeometryType =
-    parsed.type === 'Point' ? 'POINT' : parsed.type === 'LineString' ? 'LINE' : 'POLYGON';
+    parsed.type === 'Point' ? 'POINT' : parsed.type.endsWith('LineString') ? 'LINE' : 'POLYGON';
   const reg = regionsById.get(obj.regionId);
   const cat = categoriesById.get(obj.categoryId);
   return {

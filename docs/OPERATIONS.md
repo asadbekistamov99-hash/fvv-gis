@@ -8,7 +8,30 @@ Bu mustaqil taklif platformasi. Rasmiy FVV tasdig‘i, davlat infratuzilmasiga k
 
 Haqiqiy telefonlar, xodim ma’lumotlari yoki murojaatlarni qabul qilishdan oldin operatorning yuridik nomi, aloqa ma’lumotlari, mas’ul jamoasi va tasdiqlangan saqlash siyosati sozlanadi. `REPORT_RETENTION_DAYS`, `AUDIT_RETENTION_DAYS` va `BACKUP_RETENTION_DAYS` uchun avtomatik muddat yo‘q. `LIVE_INTAKE_ENABLED=false` boshlang‘ich holatdir. Mahalliy qonunlar va Firebase/Eskiz orqali ma’lumot uzatish huquqiy ko‘rib chiqiladi.
 
+## Birinchi ishga tushirish
+
+```sh
+python3 scripts/init-env.py --production gis.example.uz
+```
+
+`.env` ichida to‘ldiring: `ESKIZ_EMAIL`, `ESKIZ_PASSWORD`, `ESKIZ_SENDER`; `OPERATOR_NAME`, `OPERATOR_CONTACT`, `RESPONSIBLE_TEAM`; `RETENTION_POLICY_REFERENCE`, `RETENTION_POLICY_APPROVED=true`, `REPORT_RETENTION_DAYS`, `AUDIT_RETENTION_DAYS`, `BACKUP_RETENTION_DAYS`; oxirida `LIVE_INTAKE_ENABLED=true`. Bularsiz tizim ochiladi, lekin haqiqiy foydalanuvchi kira olmaydi. Push bildirishnoma ixtiyoriy: `FIREBASE_CREDENTIALS_FILE=/himoyalangan/firebase.json`.
+
+```sh
+python3 scripts/fetch-routing.py   # yo‘l ma’lumoti; oyiga bir marta yangilash yetarli
+scripts/deploy                     # yig‘ish, migratsiya, DB rollari, fayl ombori, barcha xizmatlar
+scripts/compose run --rm --no-deps api python -m app.cli create-organization --name "Tashkilot nomi"
+scripts/compose run --rm --no-deps api python -m app.cli create-admin --phone +998XXXXXXXXX --name "Ism Familiya"
+scripts/compose run -T --rm --no-deps api python -m app.cli import-regions --file - --source "Manba, sana" < viloyatlar.geojson
+```
+
+- Birinchi buyruq qaytargan tashkilot IDsini `.env`dagi `REGISTRATION_ORGANIZATION_IDS`ga yozing va `scripts/deploy`ni qayta bering.
+- `viloyatlar.geojson` — vakolatli organ tasdiqlagan WGS84 chegaralar; har bir hududda `UZ-TK`, `UZ-SA` kabi ISO kodi (`id`, `ISO3166-2`, `iso_3166_2` yoki `shapeISO`) bo‘lsin. Chegarasi yuklanmagan viloyatga haqiqiy obyekt qabul qilinmaydi.
+- Administrator saytda `Ctrl+Shift+S` orqali kiradi va birinchi kirishda autentifikator ilovasini ulaydi.
+- Yangilash: yangi kodni oling va `scripts/deploy`ni qayta bering. Ma’lumot va sozlamalar saqlanadi.
+
 ## Bazadagi identifikatorlar
+
+`scripts/deploy` quyidagilarni o‘zi bajaradi; bu bo‘lim qo‘lda sozlash uchun.
 
 Migratsiyalarni bazaga egalik qiluvchi alohida operator identifikatori bilan bajaring. So‘ng:
 
@@ -25,29 +48,25 @@ uv run --env-file ../../.env.application uvicorn app.main:app --host 127.0.0.1 -
 
 ## Fon vazifalari
 
-Redis, S3 va ClamAV tayyor bo‘lgach `scripts/compose --profile jobs --profile storage --profile scanning up -d` ishlatiladi. S3dagi `S3_BUCKET`ni storage-operator identifikatori bilan oldindan yarating; ommaviy ACL yoqmang. ClamAV sozlanmaguncha yuklangan fayllar karantindan chiqmaydi. Firebase sozlanmasa, bildirishnomalar ilova ichida saqlanadi; push yetkazilgan deb ko‘rsatilmaydi.
+`worker` navbatdagi fayllarni ClamAV bilan tekshiradi. `maintenance` har 5 daqiqada qolib ketgan fayllarni, muddati o‘tgan kirish kodlarini va o‘chirish navbatini, kuniga bir marta esa tasdiqlangan muddat bo‘yicha murojaatlarni qayta ishlaydi. ClamAV sozlanmaguncha yuklangan fayllar karantindan chiqmaydi. Firebase sozlanmasa, bildirishnomalar ilova ichida saqlanadi; push yetkazilgan deb ko‘rsatilmaydi.
 
 `REGISTRATION_ORGANIZATION_IDS` faqat operator tasdiqlagan tashkilot IDlarini vergul bilan belgilaydi. Staging/productionda bo‘sh qiymat telefon tasdiqlashdan oldin tashkilot nomlarini ochmaydi; development/test faqat sintetik katalogdan foydalanadi.
 
-Tasdiqlangan siyosat bo‘yicha operator schedulerida quyidagi buyruqlarni qo‘ying; har birining muvaffaqiyatsiz chiqish kodi monitoringga yuborilsin:
+Audit tozalash alohida identifikator talab qiladi va operator schedulerida kuniga bir marta bajariladi; muvaffaqiyatsiz chiqish kodi monitoringga yuborilsin:
 
 ```sh
-# services/api katalogidan, loyiha venv va operator env bilan
-python -m app.worker --scan-pending       # har 5 daqiqada
-python -m app.worker --flush-deletions    # har 5 daqiqada
-python -m app.worker --retention          # har kuni
-python ../../scripts/purge-audit.py       # har kuni, alohida maintenance identity bilan
+uv run --project services/api python scripts/purge-audit.py
 ```
 
 Yopilmagan yoki legal-hold belgilangan murojaatlar avtomatik o‘chirilmaydi. O‘chirish avval DB tombstone bilan tranzaksiyada yoziladi, keyin alohida `RETENTION_LEDGER_DIRECTORY`ga fsync orqali chiqariladi va fayllar tozalanadi. Bu katalog shifrlangan hajmda, katalog ruxsati `0700`, fayllari `0600` bo‘lishi kerak. Jurnal DB snapshotlari bilan birga orqaga qaytarilmaydi: yangilangan jurnal mustaqil himoyalangan joyga muntazam nusxalanadi.
 
 ## Shifrlangan zaxira
 
-Operator mashinasida PostgreSQL client va `age` kerak. Public age recipient `BACKUP_AGE_RECIPIENT` orqali beriladi; uning private identity kaliti alohida saqlanadi.
+Serverning o‘zida bajariladi; `age` kerak. `scripts/pg_dump` baza konteyneridagi mos versiyani ishlatadi. `RETENTION_LEDGER_DIRECTORY` — `retention_ledger` hajmining serverdagi yo‘li (`docker volume inspect fvv-gis_retention_ledger`). Public age recipient `BACKUP_AGE_RECIPIENT` orqali beriladi; uning private identity kaliti alohida saqlanadi.
 
 ```sh
-uv run --project services/api python scripts/backup.py --objects local
-# S3 ishlatilganda: --objects s3
+PG_DUMP_PATH=scripts/pg_dump uv run --project services/api python scripts/backup.py --objects s3
+# Fayllar mahalliy katalogda bo‘lsa: --objects local
 ```
 
 Buyruq DB dumpi, shaxsiy fayllar, deletion journal va SHA256 manifestini yaratadi. `retention-ledger-latest.tar.age` eng so‘nggi o‘chirish jurnalidir. Snapshot va eng yangi jurnalni alohida himoyalangan/offsite saqlashga nusxalang. Fayl faqat muvaffaqiyatli `age` shifrlashidan keyin yakuniy nomga o‘tadi. Backup muddatlari operator siyosatidan olinadi. Eng yangi jurnal eski snapshot bilan almashtirilmasin.
@@ -73,4 +92,4 @@ Buyruq barcha snapshot checksumlarini tekshiradi, arxivdagi link va xavfli yo‘
 
 `python scripts/fetch-map.py` tekshirilgan SHA256ga mos O‘zbekiston Shortbread MBTiles va OFL shriftini yuklaydi. Geofabrik yangilansa skript checksum mismatch bilan to‘xtaydi; yangi versiyani ko‘rib chiqib, `--sha256` orqali aniq tasdiqlangan checksumni bering. OSM/ODbL va shrift litsenziyasi ko‘rsatiladi. Xususiy infratuzilma basemap tile bazasiga qo‘shilmaydi.
 
-OSRM uchun O‘zbekiston OSM PBFsi tekshirilgan manbadan olinadi, `osrm-extract -p /opt/car.lua`, `osrm-partition`, `osrm-customize` bajarilib `data/routing/uzbekistan-latest.osrm*` saqlanadi. `routing` profili shundan keyin yoqiladi. Bu oddiy yo‘l ma’lumotidir; rahbar tasdig‘i favqulodda sharoitda yo‘l ochiqligini kafolatlamaydi. Manba sanasi va tasdiq muddati ko‘rsatiladi.
+Yo‘l ma’lumoti: `python3 scripts/fetch-routing.py` Geofabrikdan O‘zbekiston OSM faylini yuklab, checksumini tekshiradi, OSRM uchun tayyorlaydi va ma’lumot sanasini `.env`dagi `OSRM_SOURCE_DATE`ga yozadi. Ko‘rib chiqilgan faylni `--pbf` bilan berish mumkin. Taxminan 2–4 GB operativ xotira kerak. Yo‘ldan 5 km dan uzoq nuqtaga marshrut berilmaydi. Bu oddiy yo‘l ma’lumotidir; rahbar tasdig‘i favqulodda sharoitda yo‘l ochiqligini kafolatlamaydi. Manba sanasi va tasdiq muddati ko‘rsatiladi.

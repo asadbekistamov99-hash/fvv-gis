@@ -10,9 +10,9 @@ export interface TileDetailPreset {
 }
 
 export const TILE_DETAIL_PRESETS: TileDetailPreset[] = [
-  { id: 'OVERVIEW', minZoom: 6.0, maxZoom: 11.0, labelKey: 'detailOverview' },
-  { id: 'CITY', minZoom: 8.0, maxZoom: 14.0, labelKey: 'detailCity' },
-  { id: 'STREET', minZoom: 10.0, maxZoom: 15.0, labelKey: 'detailStreet' },
+  { id: 'OVERVIEW', minZoom: 6, maxZoom: 10, labelKey: 'detailOverview' },
+  { id: 'CITY', minZoom: 8, maxZoom: 12, labelKey: 'detailCity' },
+  { id: 'STREET', minZoom: 10, maxZoom: 14, labelKey: 'detailStreet' },
 ];
 
 export interface OfflineAreaRecord {
@@ -27,6 +27,8 @@ export interface OfflineAreaRecord {
   isComplete: boolean;
   isActive: boolean;
   errorMessage?: string | null;
+  /** Absent on areas of older versions, which only pretended to store the map. */
+  isStored?: boolean;
 }
 
 export function boundsCenter(bounds: GeoBounds): GeoPoint {
@@ -59,25 +61,42 @@ function latToTileY(lat: number, zoom: number): number {
   return Math.max(0, Math.min((1 << zoom) - 1, Math.floor(y)));
 }
 
+/** Above this the download would take very long and strain the free map service. */
+export const MAX_DOWNLOAD_TILES = 6000;
+
+const AVERAGE_TILE_BYTES = 24576;
+
+function tileRange(bounds: GeoBounds, zoom: number) {
+  return {
+    xMin: lonToTileX(bounds.westLon, zoom),
+    xMax: lonToTileX(bounds.eastLon, zoom),
+    yMin: latToTileY(bounds.northLat, zoom),
+    yMax: latToTileY(bounds.southLat, zoom),
+  };
+}
+
+/** Tiles ([z, x, y]) of an area from the whole country down to its most detailed zoom. */
+export function downloadedTiles(bounds: GeoBounds, maxZoom: number): number[][] {
+  const tiles: number[][] = [];
+  for (let z = 0; z <= maxZoom; z++) {
+    const { xMin, xMax, yMin, yMax } = tileRange(bounds, z);
+    for (let x = xMin; x <= xMax; x++) for (let y = yMin; y <= yMax; y++) tiles.push([z, x, y]);
+  }
+  return tiles;
+}
+
 export const OfflineTileEstimator = {
-  estimateTileCount(bounds: GeoBounds, minZoom: number, maxZoom: number): number {
-    const zMin = Math.max(0, Math.min(18, Math.floor(minZoom)));
-    const zMax = Math.max(zMin, Math.min(18, Math.floor(maxZoom)));
+  estimateTileCount(bounds: GeoBounds, maxZoom: number): number {
     let total = 0;
-    for (let z = zMin; z <= zMax; z++) {
-      const xMin = lonToTileX(bounds.westLon, z);
-      const xMax = lonToTileX(bounds.eastLon, z);
-      const yMin = latToTileY(bounds.northLat, z);
-      const yMax = latToTileY(bounds.southLat, z);
-      const countX = Math.max(1, xMax - xMin + 1);
-      const countY = Math.max(1, yMax - yMin + 1);
-      total += countX * countY;
+    for (let z = 0; z <= maxZoom; z++) {
+      const { xMin, xMax, yMin, yMax } = tileRange(bounds, z);
+      total += (xMax - xMin + 1) * (yMax - yMin + 1);
     }
     return total;
   },
 
   estimateBytes(tileCount: number): number {
-    return tileCount * 24576;
+    return tileCount * AVERAGE_TILE_BYTES;
   },
 
   formatBytes(bytes: number): string {

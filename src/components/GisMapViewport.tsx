@@ -10,8 +10,6 @@ import {
   MapViewport,
   MarkerCluster,
   RegionEntity,
-  TrafficCorridor,
-  TransitStopPoint,
 } from '../types/gis';
 import { L10n } from '../core/localization';
 import { getGoogleMapsApiKey } from '../core/mapsConfig';
@@ -47,8 +45,7 @@ interface GisMapViewportProps {
   onClusterTap: (cluster: MarkerCluster) => void;
   onMapTap: ((pt: GeoPoint) => void) | null;
   onMapLongPress: ((pt: GeoPoint) => void) | null;
-  onTrafficCorridorTap: (corridor: TrafficCorridor) => void;
-  onTransitStopTap: (station: TransitStopPoint) => void;
+  onTransitStopTap: (name: string, kind: 'rail' | 'bus') => void;
   onStreetViewTap: (point: GeoPoint) => void;
   onSdkBadgeClick: () => void;
 }
@@ -80,7 +77,6 @@ export const GisMapViewport: React.FC<GisMapViewportProps> = ({
   onClusterTap,
   onMapTap,
   onMapLongPress,
-  onTrafficCorridorTap,
   onTransitStopTap,
   onStreetViewTap,
   onSdkBadgeClick,
@@ -106,6 +102,8 @@ export const GisMapViewport: React.FC<GisMapViewportProps> = ({
     }
   }, [offlineMode, baseMapType]);
 
+  // The satellite pictures may not be stored on a device, so offline the drawn map is shown instead.
+  const shownBaseMap = offlineMode && baseMapType === 'satellite' ? 'standard' : baseMapType;
   const useGoogleMap = hasGoogleKey && !offlineMode && !googleMapFailed;
   const useMapLibre = !useGoogleMap && !mapLoadFailed && (!offlineMode || hasCachedOfflineAreas);
   const usingCachedOfflineTiles = !useGoogleMap && offlineMode && hasCachedOfflineAreas && !mapLoadFailed;
@@ -126,7 +124,6 @@ export const GisMapViewport: React.FC<GisMapViewportProps> = ({
     >
       {useGoogleMap ? (
         <UzbekistanGoogleMapView
-          locale={locale}
           markers={markers}
           darkTheme={darkTheme}
           baseMapType={baseMapType}
@@ -155,7 +152,7 @@ export const GisMapViewport: React.FC<GisMapViewportProps> = ({
         <UzbekistanRealMapView
           markers={markers}
           darkTheme={darkTheme}
-          baseMapType={baseMapType}
+          baseMapType={shownBaseMap}
           activeDetails={activeDetails}
           exclusiveMapTap={exclusiveMapTap}
           viewport={viewport}
@@ -174,9 +171,7 @@ export const GisMapViewport: React.FC<GisMapViewportProps> = ({
           onClusterTap={onClusterTap}
           onMapTap={onMapTap}
           onMapLongPress={onMapLongPress}
-          onTrafficCorridorTap={onTrafficCorridorTap}
           onTransitStopTap={onTransitStopTap}
-          onStreetViewTap={onStreetViewTap}
           onMapLoadFailed={() => setMapLoadFailed(true)}
         />
       ) : (
@@ -202,9 +197,6 @@ export const GisMapViewport: React.FC<GisMapViewportProps> = ({
           onClusterTap={onClusterTap}
           onMapTap={onMapTap ?? undefined}
           onMapLongPress={onMapLongPress ?? undefined}
-          onTrafficCorridorTap={onTrafficCorridorTap}
-          onTransitStopTap={onTransitStopTap}
-          onStreetViewTap={onStreetViewTap}
         />
       )}
 

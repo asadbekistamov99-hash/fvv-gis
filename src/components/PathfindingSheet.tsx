@@ -1,24 +1,10 @@
 import React, { useMemo } from 'react';
-import {
-  Ban,
-  Car,
-  Flame,
-  HeartPulse,
-  LocateFixed,
-  Map as MapIcon,
-  Route,
-  Shield,
-} from 'lucide-react';
+import { LocateFixed, Map as MapIcon, Route } from 'lucide-react';
 import { AppLocale, GeoPoint, GisRegistryItem } from '../types/gis';
-import {
-  ACCESSIBILITY_STATUS_LABEL_KEY,
-  EMERGENCY_VEHICLE_PROFILES,
-  EmergencyPathResult,
-  EmergencyVehicleProfile,
-} from '../core/emergencyPathfinder';
+import { RoadDirections } from '../data/directionsApi';
+import { routeStepText } from '../core/routeSteps';
 import { GeoUtils } from '../core/geoUtils';
 import { L10n } from '../core/localization';
-import { GisColors } from '../theme/colors';
 import { ModalSheet } from './CommonComponents';
 
 function formatDist(meters: number): string {
@@ -30,12 +16,12 @@ interface PathfindingSheetProps {
   originLocation: GeoPoint | null;
   destinationMarker: GisRegistryItem | null;
   availableMarkers: GisRegistryItem[];
-  selectedProfile: EmergencyVehicleProfile;
-  avoidFaultyHazards: boolean;
-  pathResult: EmergencyPathResult | null;
+  directions: RoadDirections | null;
+  /** Objects out of order next to the road. */
+  hazards: GisRegistryItem[];
+  loading: boolean;
+  error: string | null;
   onSelectDestination: (marker: GisRegistryItem) => void;
-  onSelectProfile: (profile: EmergencyVehicleProfile) => void;
-  onToggleAvoidHazards: (v: boolean) => void;
   onRequestGpsFix: () => void;
   onClearRoute: () => void;
   onShowOnMap: () => void;
@@ -47,12 +33,11 @@ export const PathfindingSheet: React.FC<PathfindingSheetProps> = ({
   originLocation,
   destinationMarker,
   availableMarkers,
-  selectedProfile,
-  avoidFaultyHazards,
-  pathResult,
+  directions,
+  hazards,
+  loading,
+  error,
   onSelectDestination,
-  onSelectProfile,
-  onToggleAvoidHazards,
   onRequestGpsFix,
   onClearRoute,
   onShowOnMap,
@@ -67,13 +52,6 @@ export const PathfindingSheet: React.FC<PathfindingSheetProps> = ({
     );
   }, [availableMarkers, originLocation]);
 
-  const statusTone =
-    pathResult?.accessibilityStatus === 'FULLY_ACCESSIBLE'
-      ? GisColors.StatusWorking
-      : pathResult?.accessibilityStatus === 'DETOUR_APPLIED'
-      ? GisColors.CyanAccent
-      : GisColors.StatusMaintenance;
-
   return (
     <ModalSheet open={true} onClose={onDismiss}>
       <div data-testid="pathfinding_sheet" className="space-y-4">
@@ -87,7 +65,7 @@ export const PathfindingSheet: React.FC<PathfindingSheetProps> = ({
               {L10n.text(locale, 'pathfindingTitle')}
             </h3>
             <p className="text-xs text-[var(--ink-muted)]">
-              {L10n.text(locale, selectedProfile.specsKey)}
+              {L10n.text(locale, 'pathfindingSubtitle')}
             </p>
           </div>
         </div>
@@ -149,107 +127,48 @@ export const PathfindingSheet: React.FC<PathfindingSheetProps> = ({
           </div>
         </div>
 
-        {/* Vehicle profile selector */}
-        <div>
-          <p className="text-sm font-bold text-[var(--ink)] mb-2">
-            {L10n.text(locale, 'vehicleProfile')}
+        {loading && (
+          <p className="text-sm text-[var(--ink-muted)]">{L10n.text(locale, 'routeLoading')}</p>
+        )}
+        {error && (
+          <p
+            data-testid="pathfinding_error"
+            className="rounded-xl bg-[var(--error-container)] text-[var(--on-error-container)] p-3 text-sm font-semibold"
+          >
+            {error}
           </p>
-          <div className="flex flex-wrap gap-2">
-            {EMERGENCY_VEHICLE_PROFILES.map((profile) => {
-              const selected = profile.id === selectedProfile.id;
-              const Icon =
-                profile.id === 'fire_engine'
-                  ? Flame
-                  : profile.id === 'rescue_4x4'
-                  ? Car
-                  : HeartPulse;
-              return (
-                <button
-                  key={profile.id}
-                  type="button"
-                  onClick={() => onSelectProfile(profile)}
-                  data-testid={`pathfinding_vehicle_${profile.id}`}
-                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs border cursor-pointer transition-colors ${
-                    selected
-                      ? 'bg-[var(--primary)] text-[var(--on-primary)] border-[var(--primary)] font-bold'
-                      : 'bg-[var(--surface-elevated)]/55 text-[var(--ink)] border-[var(--outline)]/50 font-medium'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span>{L10n.text(locale, profile.labelKey)}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        )}
 
-        {/* Faulty hazard avoidance */}
-        <label
-          data-testid="pathfinding_avoid_hazards_toggle"
-          className="flex items-center justify-between gap-3 rounded-xl bg-[var(--surface-elevated)]/45 border border-[var(--outline)]/40 px-3.5 py-2.5 cursor-pointer"
-        >
-          <div className="flex items-center gap-2.5">
-            <Shield className="w-4 h-4 text-[var(--primary)]" />
-            <span className="text-sm font-semibold text-[var(--ink)]">
-              {L10n.text(locale, 'bypassFaultyHazards')}
-            </span>
-          </div>
-          <input
-            type="checkbox"
-            checked={avoidFaultyHazards}
-            onChange={(e) => onToggleAvoidHazards(e.target.checked)}
-            className="w-4 h-4 accent-[var(--primary)] cursor-pointer"
-          />
-        </label>
-
-        {/* Path summary & segments */}
-        {pathResult && (
+        {directions && (
           <>
             <div
-              className="rounded-2xl p-3.5 border space-y-2.5"
-              style={{
-                backgroundColor: `${statusTone}1f`,
-                borderColor: `${statusTone}a6`,
-              }}
+              className={`rounded-2xl p-3.5 border space-y-2 ${
+                hazards.length > 0
+                  ? 'bg-[var(--tertiary-container)] border-[var(--tertiary)]'
+                  : 'bg-[var(--secondary-container)] border-[var(--secondary)]'
+              }`}
             >
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <p
-                    data-testid="pathfinding_summary_metrics"
-                    className="font-display text-xl font-extrabold text-[var(--ink)] tabular-nums"
-                  >
-                    {formatDist(pathResult.totalDistanceMeters)} · {pathResult.estimatedMinutes}{' '}
-                    {L10n.text(locale, 'etaMinutes')}
+              <p
+                data-testid="pathfinding_summary_metrics"
+                className="font-display text-xl font-extrabold text-[var(--ink)] tabular-nums"
+              >
+                {formatDist(directions.distanceM)} · {Math.max(1, Math.round(directions.durationS / 60))}{' '}
+                {L10n.text(locale, 'etaMinutes')}
+              </p>
+              <p className="text-xs text-[var(--ink-muted)]">
+                {L10n.text(locale, 'directionsDisclaimer')}
+                {directions.sourceDate !== 'unknown' && ` · OpenStreetMap, ${directions.sourceDate}`}
+              </p>
+              {hazards.length > 0 && (
+                <div data-testid="pathfinding_hazards" className="pt-2 border-t border-[var(--outline)]/50">
+                  <p className="text-xs font-bold text-[var(--ink)]">
+                    {L10n.text(locale, 'hazardsAlongRoute')}
                   </p>
-                  <p className="text-xs text-[var(--ink-muted)] tabular-nums">
-                    {L10n.text(locale, 'roadWidthWeight')}: {pathResult.minRoadWidthMeters.toFixed(1)} m ·{' '}
-                    {Math.round(pathResult.minWeightLimitTons)} t
-                  </p>
-                </div>
-                <span
-                  className="px-2.5 py-1 rounded-lg text-xs font-bold text-[var(--ink)]"
-                  style={{ backgroundColor: `${statusTone}33` }}
-                >
-                  {L10n.text(locale, ACCESSIBILITY_STATUS_LABEL_KEY[pathResult.accessibilityStatus])}
-                </span>
-              </div>
-
-              {pathResult.avoidedObstacleKeys.length > 0 && (
-                <div className="pt-2 border-t border-black/10 dark:border-white/10 space-y-1.5">
-                  <p className="text-xs font-bold text-[var(--ink-muted)]">
-                    {L10n.text(locale, 'avoidedObstacles')}
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {pathResult.avoidedObstacleKeys.map((key) => (
-                      <span
-                        key={key}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--surface)]/80 border border-[var(--outline)]/50 text-[11px] font-semibold text-[var(--ink)]"
-                      >
-                        <Ban className="w-3 h-3 text-[var(--error)]" />
-                        <span>{L10n.text(locale, key)}</span>
-                      </span>
-                    ))}
-                  </div>
+                  {hazards.map((h) => (
+                    <p key={h.id} className="text-xs text-[var(--ink)]">
+                      {h.code} · {h.name} — {L10n.text(locale, h.operationalStatus)}
+                    </p>
+                  ))}
                 </div>
               )}
             </div>
@@ -258,40 +177,24 @@ export const PathfindingSheet: React.FC<PathfindingSheetProps> = ({
               <p className="text-sm font-bold text-[var(--ink)] mb-2">
                 {L10n.text(locale, 'turnByTurnSteps')}
               </p>
-              <div className="space-y-2">
-                {pathResult.steps.map((step, idx) => (
-                  <div
-                    key={`${step.roadName}-${idx}`}
+              <ol className="space-y-2">
+                {directions.steps.map((step, idx) => (
+                  <li
+                    key={idx}
                     className="rounded-xl bg-[var(--surface-elevated)]/40 border border-[var(--outline)]/35 p-3 flex items-center gap-3"
                   >
-                    <span
-                      className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-extrabold shrink-0 ${
-                        step.cautionReasonKey
-                          ? 'bg-[var(--tertiary-container)] text-[var(--on-tertiary-container)]'
-                          : 'bg-[var(--primary-container)] text-[var(--on-primary-container)]'
-                      }`}
-                    >
+                    <span className="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-extrabold shrink-0 bg-[var(--primary-container)] text-[var(--on-primary-container)]">
                       {idx + 1}
                     </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-bold text-[var(--ink)] truncate">
-                        {step.roadName} · {L10n.text(locale, step.roadClass.labelKey)}
-                      </p>
-                      <p
-                        className={`text-[11px] ${
-                          step.cautionReasonKey ? 'text-[var(--tertiary)] font-semibold' : 'text-[var(--ink-muted)]'
-                        }`}
-                      >
-                        {step.widthMeters.toFixed(1)} m · {Math.round(step.maxWeightTons)} t
-                        {step.cautionReasonKey ? ` · ${L10n.text(locale, step.cautionReasonKey)}` : ''}
-                      </p>
-                    </div>
-                    <span className="text-xs font-bold text-[var(--primary)] tabular-nums shrink-0">
-                      {formatDist(step.distanceMeters)}
+                    <span className="min-w-0 flex-1 text-xs font-bold text-[var(--ink)]">
+                      {routeStepText(locale, step)}
                     </span>
-                  </div>
+                    <span className="text-xs font-bold text-[var(--primary)] tabular-nums shrink-0">
+                      {formatDist(step.distance_m)}
+                    </span>
+                  </li>
                 ))}
-              </div>
+              </ol>
             </div>
           </>
         )}
@@ -307,7 +210,7 @@ export const PathfindingSheet: React.FC<PathfindingSheetProps> = ({
           </button>
           <button
             type="button"
-            disabled={!pathResult}
+            disabled={!directions}
             onClick={onShowOnMap}
             data-testid="pathfinding_show_on_map_button"
             className="flex-[1.3] h-12 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-sm font-bold flex items-center justify-center gap-2 hover:opacity-95 cursor-pointer disabled:opacity-45"

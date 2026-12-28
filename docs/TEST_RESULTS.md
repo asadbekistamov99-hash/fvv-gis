@@ -77,3 +77,13 @@ The full PostgreSQL/API suite exercises:
 - Flutter SDK source pinned at `3.47.8` was prepared under the workspace toolchain directory, but its Dart SDK bootstrap was blocked by the managed network policy (`storage.googleapis.com` returned HTTP 403). The environment configuration service also failed to save the required allowlist update. Therefore Flutter dependency resolution, code generation, analyzer, mobile tests, and Android APK/AAB builds remain **unrun**.
 - No APK artifact exists from this run. Do not claim an APK until the Dart SDK download is allowed and the full Flutter/Gradle sequence completes.
 - Once network access is available, the reproducible mobile sequence is: `flutter pub get --enforce-lockfile`; `dart run build_runner build --delete-conflicting-outputs`; `flutter analyze`; `flutter test`; `flutter build apk --debug --dart-define=API_BASE_URL=http://10.0.2.2:8000/api/v1`. For release, run the same checks followed by `flutter build apk --release` and `flutter build appbundle --release` with an approved HTTPS `/api/v1` URL and signing secrets supplied only through the protected environment.
+
+## Full-stack run — 2026-12-28 UTC
+
+- API suite **77 passed**; web unit tests **33 passed**; ESLint, TypeScript and the production build clean.
+- `scripts/deploy` started the production composition (PostGIS, Redis, API, worker, maintenance, SeaweedFS, ClamAV, Caddy) from an empty server and again as an update. The run used a local certificate, a stand-in for the Eskiz SMS API and test boundaries of the regions.
+- Through the browser over HTTPS on that stack: administrator sign-in with SMS code and authenticator, employee application and approval, a new object with a photo, the ClamAV verdict from the worker, the download, and road directions. No Content-Security-Policy violation was reported.
+- An encrypted backup of the database, the private files and the deletion journal was made and opened with its key. A restore was not repeated.
+- OSRM 26.10 binaries prepared and served a synthetic road grid. `scripts/fetch-routing.py` itself was not run to the end: Geofabrik and the container image's file host were unreachable from the test machine.
+- In the browser with the development server: offline area download, pause, resume, deletion and opening the application and the map without a network; transit, cycling and relief layers; publishing to and archiving from the citizens' map; report triage by a regional supervisor.
+- Still not exercised: real Eskiz SMS, Firebase push, a public domain certificate, the Martin tile server, the Android build.
