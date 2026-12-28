@@ -1,5 +1,6 @@
 import { callApi } from '../core/apiClient';
 import { GeoUtils } from '../core/geoUtils';
+import { RoadDistance } from '../core/nearestHydrant';
 import { RouteStep } from '../core/routeSteps';
 import { GeoPoint, GisRegistryItem } from '../types/gis';
 
@@ -48,4 +49,17 @@ export function hazardsAlong(
       (m.operationalStatus === 'faulty' || m.operationalStatus === 'temporarily_unavailable') &&
       GeoUtils.distanceFromLineMeters(m.markerCoordinate, points) <= HAZARD_DISTANCE_M
   );
+}
+
+/** Distances by road from one place to each of the others, in the same order; null where no road leads. */
+export async function loadRoadDistances(
+  origin: GeoPoint,
+  destinations: GeoPoint[]
+): Promise<(RoadDistance | null)[]> {
+  const point = ({ lat, lon }: GeoPoint) => ({ lat, lon });
+  const { items } = await callApi<{ items: ({ distance_m: number; duration_s: number } | null)[] }>(
+    '/public/road-distances',
+    { method: 'POST', body: { origin: point(origin), destinations: destinations.map(point) } }
+  );
+  return items.map((item) => item && { distanceM: item.distance_m, durationS: item.duration_s });
 }

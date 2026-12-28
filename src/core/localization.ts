@@ -459,6 +459,45 @@ const STRINGS: Record<string, Record<AppLocale, string>> = {
     ru: 'Объект состоит из нескольких частей. Если не рисовать заново, форма сохранится.',
     en: 'This object has several parts. Its shape is kept unless you draw a new one.',
   },
+  nearestHydrant: {
+    uz: 'Eng yaqin gidrant',
+    ru: 'Ближайший гидрант',
+    en: 'Nearest hydrant',
+  },
+  hydrantTapFire: {
+    uz: 'Yong‘in joyini xaritada bosing',
+    ru: 'Нажмите место пожара на карте',
+    en: 'Tap the fire on the map',
+  },
+  hydrantFireAtMyGps: {
+    uz: 'Men yong‘in joyidaman',
+    ru: 'Я на месте пожара',
+    en: 'I am at the fire',
+  },
+  hydrantChangeFire: { uz: 'Joyni o‘zgartirish', ru: 'Изменить место', en: 'Change place' },
+  hydrantNone: {
+    uz: 'Bazada ishlaydigan gidrant topilmadi.',
+    ru: 'В базе нет исправных гидрантов.',
+    en: 'No working hydrant is in the database.',
+  },
+  hydrantByRoad: { uz: 'yo‘l bo‘yicha', ru: 'по дороге', en: 'by road' },
+  hydrantStraight: { uz: 'to‘g‘ri chiziqda', ru: 'по прямой', en: 'in a straight line' },
+  hydrantRanking: {
+    uz: 'Yo‘l masofasi hisoblanmoqda…',
+    ru: 'Считаем расстояние по дорогам…',
+    en: 'Measuring road distances…',
+  },
+  hydrantStraightOnly: {
+    uz: 'Yo‘l masofasi hisoblanmadi: tartib to‘g‘ri chiziq bo‘yicha.',
+    ru: 'Расстояние по дорогам неизвестно: порядок по прямой.',
+    en: 'Road distances are unknown: sorted by straight line.',
+  },
+  hydrantSkipped: {
+    uz: 'Yaqinroq, lekin ishlamaydigan yoki holati noma’lum gidrantlar',
+    ru: 'Ближе, но неисправны или с неизвестным состоянием',
+    en: 'Closer, but out of order or of unknown status',
+  },
+  hydrantUnverified: { uz: 'Tasdiqlanmagan', ru: 'Не подтверждён', en: 'Not verified' },
   pathfindingTitle: {
     uz: 'Obyektga yo‘l topish',
     ru: 'Маршрут до объекта',

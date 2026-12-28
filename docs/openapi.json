@@ -3211,6 +3211,46 @@
         }
       }
     },
+    "/api/v1/public/road-distances": {
+      "post": {
+        "tags": [
+          "Approved navigation"
+        ],
+        "summary": "Distances",
+        "description": "How far each place is by road, in the order asked; the map uses it to find the nearest hydrant to a fire.",
+        "operationId": "distances_api_v1_public_road_distances_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DistancesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/routes": {
       "get": {
         "tags": [
@@ -4149,6 +4189,29 @@
           "destination"
         ],
         "title": "DirectionsRequest"
+      },
+      "DistancesRequest": {
+        "properties": {
+          "origin": {
+            "$ref": "#/components/schemas/Position"
+          },
+          "destinations": {
+            "items": {
+              "$ref": "#/components/schemas/Position"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Destinations"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "origin",
+          "destinations"
+        ],
+        "title": "DistancesRequest"
       },
       "EmployeeApplicationRequest": {
         "properties": {

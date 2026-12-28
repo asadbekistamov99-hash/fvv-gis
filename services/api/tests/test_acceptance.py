@@ -479,6 +479,34 @@ def test_map_directions_follow_the_road_service_or_say_it_is_unavailable(client,
     assert (refused.status_code, refused.json()["detail"]["code"]) == (503, "ROUTING_UNAVAILABLE")
 
 
+def test_road_distances_keep_the_order_asked_and_mark_places_without_a_road(client, monkeypatch):
+    import httpx
+    from app.services import routing
+
+    asked = []
+    answer = {"code": "Ok", "distances": [[2400, 700, 300, None]], "durations": [[240, 80, 30, None]],
+              "sources": [{"distance": 10}],
+              "destinations": [{"distance": 5}, {"distance": 5}, {"distance": 9000}, {"distance": 5}]}
+
+    def respond(request):
+        asked.append((request.url.path, request.url.params["sources"], request.url.params["destinations"]))
+        return httpx.Response(200, json=answer)
+
+    real_client = httpx.Client
+    monkeypatch.setattr(routing.httpx, "Client", lambda **kwargs: real_client(transport=httpx.MockTransport(respond)))
+    places = [{"lat": 41.3, "lon": 69.2}, {"lat": 41.31, "lon": 69.21}, {"lat": 41.32, "lon": 69.22}, {"lat": 41.33, "lon": 69.23}]
+    body = {"origin": {"lat": 41.29, "lon": 69.24}, "destinations": places}
+    items = client.post("/api/v1/public/road-distances", json=body).json()["items"]
+    assert items == [{"distance_m": 2400, "duration_s": 240}, {"distance_m": 700, "duration_s": 80}, None, None]
+    assert asked == [("/table/v1/driving/69.24,41.29;69.2,41.3;69.21,41.31;69.22,41.32;69.23,41.33", "0", "1;2;3;4")]
+    answer["sources"] = [{"distance": 9000}]
+    assert client.post("/api/v1/public/road-distances", json=body).json()["items"] == [None] * 4
+    answer["code"] = "InvalidQuery"
+    assert client.post("/api/v1/public/road-distances", json=body).status_code == 503
+    for wrong in ([], places * 3):
+        assert client.post("/api/v1/public/road-distances", json={**body, "destinations": wrong}).status_code == 422
+
+
 def test_citizens_can_only_track_their_own_reports(client, db):
     _, author = _actor(db, role="citizen")
     _, stranger = _actor(db, role="citizen")

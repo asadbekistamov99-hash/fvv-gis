@@ -1,7 +1,8 @@
 import React from 'react';
-import { Crosshair, FileText, Navigation } from 'lucide-react';
+import { Crosshair, FileText, Flame, Navigation } from 'lucide-react';
 import { AppLocale, GisRegistryItem } from '../types/gis';
 import { L10n } from '../core/localization';
+import { isIncident } from '../core/reports';
 import {
   CategoryIcon,
   DataRowView,
@@ -17,6 +18,8 @@ interface RegistryMarkerDetailSheetProps {
   onDismiss: () => void;
   onCenterOnMarker: (marker: GisRegistryItem) => void;
   onFindRoute: (marker: GisRegistryItem) => void;
+  /** Shown for a reported incident. */
+  onFindHydrant: (marker: GisRegistryItem) => void;
   onOpenPassport: (objectId: string) => void;
 }
 
@@ -27,6 +30,7 @@ export const RegistryMarkerDetailSheet: React.FC<RegistryMarkerDetailSheetProps>
   onDismiss,
   onCenterOnMarker,
   onFindRoute,
+  onFindHydrant,
   onOpenPassport,
 }) => {
   if (!marker) return null;
@@ -81,6 +85,18 @@ export const RegistryMarkerDetailSheet: React.FC<RegistryMarkerDetailSheetProps>
           )}
           <DataRowView label={L10n.text(locale, 'updated')} value={marker.updatedAt} mono />
         </div>
+
+        {isIncident(marker) && (
+          <button
+            type="button"
+            onClick={() => onFindHydrant(marker)}
+            data-testid="marker_sheet_hydrant_button"
+            className="w-full h-12 rounded-xl bg-red-600 text-white font-bold text-sm flex items-center justify-center gap-2 hover:opacity-95 cursor-pointer"
+          >
+            <Flame className="w-4 h-4" />
+            <span>{L10n.text(locale, 'nearestHydrant')}</span>
+          </button>
+        )}
 
         <button
           type="button"

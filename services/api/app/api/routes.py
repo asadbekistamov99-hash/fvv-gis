@@ -13,7 +13,7 @@ from app.core.config import settings
 from app.core.policy import can_access, require_permission
 from app.models import ApprovedRoute, Notification
 from app.services.geometry import validate_geometry
-from app.services.routing import road_route
+from app.services.routing import road_distances, road_route
 from app.services.registry import as_json, audit, authorized_object, now, user_names, visible_data
 
 router = APIRouter(tags=["Approved navigation"])
@@ -42,6 +42,19 @@ class DirectionsRequest(BaseModel):
 def directions(body: DirectionsRequest):
     """Ordinary road directions for the map. Unlike an approved route, nobody has checked them and nothing is stored."""
     return road_route((body.origin.lon, body.origin.lat), (body.destination.lon, body.destination.lat))
+
+
+class DistancesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    origin: Position
+    destinations: list[Position] = Field(min_length=1, max_length=10)
+
+
+@router.post("/public/road-distances")
+def distances(body: DistancesRequest):
+    """How far each place is by road, in the order asked; the map uses it to find the nearest hydrant to a fire."""
+    return {"items": road_distances((body.origin.lon, body.origin.lat), [(p.lon, p.lat) for p in body.destinations]),
+            "source_date": settings.osrm_source_date}
 
 
 def route_dict(db, user, row, obj):

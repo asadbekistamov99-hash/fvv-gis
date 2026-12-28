@@ -1,5 +1,11 @@
 # Verification results
 
+## Nearest hydrant, 2026-12-28
+
+- API suite: **98 passed**. Web app: type check and lint clean, **37 tests passed**, production build succeeded.
+- Browser, desktop and phone size, with real OpenStreetMap roads and made-up hydrants: the hydrant 374 m away by road was put before one that is 324 m away in a straight line but 1.61 km by road; a closer faulty hydrant was named but not offered; the route was drawn. Also checked: road service unreachable, no working hydrant, and starting from an emergency report.
+- Not checked: satellite tiles (blocked in the test environment) and real hydrant data.
+
 ## Google and password sign-in instead of SMS — 2026-12-28 UTC
 
 - Migration **0004** was applied to a database with data, reverted and applied again; `alembic check` found no pending changes. API suite: **97 passed**. Web app: type check and lint clean, **34 tests passed**, production build succeeded.

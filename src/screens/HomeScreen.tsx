@@ -2,6 +2,7 @@ import React from 'react';
 import {
   AlertTriangle,
   ExternalLink,
+  Flame,
   ListChecks,
   Map as MapIcon,
   Phone,
@@ -86,6 +87,16 @@ export const HomeScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = (
           <span>112</span>
         </button>
       </div>
+
+      <button
+        type="button"
+        onClick={() => onNavigate({ name: 'map', findHydrant: true })}
+        data-testid="home_nearest_hydrant_button"
+        className="w-full h-16 rounded-2xl bg-red-600 text-white font-extrabold text-base flex items-center justify-center gap-2.5 hover:opacity-95 cursor-pointer shadow-md"
+      >
+        <Flame className="w-5 h-5" />
+        <span>{L10n.text(locale, 'nearestHydrant')}</span>
+      </button>
 
       {/* Primary Action Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

@@ -2,6 +2,15 @@
 
 FVV GIS Uzbekistan mustaqil platformadir. Favqulodda holatda ilovadagi murojaatning ko‘rib chiqilishini kutmang; rasmiy shoshilinch xizmatga qo‘ng‘iroq qiling. Ilova rasmiy dispetcherlik o‘rnini bosmaydi.
 
+## Eng yaqin gidrantni topish
+
+1. Bosh sahifa yoki xaritadagi qizil “Eng yaqin gidrant” tugmasini bosing.
+2. Xaritada yong‘in joyini bosing yoki “Men yong‘in joyidaman” ni tanlang. Xodim favqulodda murojaat belgisidan ham to‘g‘ridan-to‘g‘ri qidirishi mumkin.
+3. Birinchi qatordagi gidrant yo‘l bo‘yicha eng yaqini; unga yo‘l xaritada chiziladi. Boshqa qatorni bossangiz, yo‘l o‘shanga chiziladi.
+4. “Yo‘l masofasi hisoblanmadi” yozuvi chiqsa, tartib to‘g‘ri chiziq bo‘yicha: daryo yoki temiryo‘l kabi to‘siqlarni o‘zingiz hisobga oling.
+
+Qidiruv faqat bazaga kiritilgan va holati “ishlaydi” bo‘lgan gidrantlarni taklif qiladi. Fuqarolarga faqat ommaviy xaritaga chiqarilganlari ko‘rinadi. Bazadagi holat gidrant ayni paytda ishlashini kafolatlamaydi.
+
 ## Fuqaro
 
 1. “Kirish” → “Fuqaro” bo‘limida Google tugmasini bosing va hisobingizni tanlang. Alohida ro‘yxatdan o‘tish yoki parol kerak emas.

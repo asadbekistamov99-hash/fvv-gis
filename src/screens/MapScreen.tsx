@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CloudDownload,
   CloudUpload,
   Crosshair,
+  Flame,
   Globe,
   Layers,
   LocateFixed,
@@ -54,6 +55,7 @@ import { DownloadAreaMode, DownloadAreaSheet } from '../components/DownloadAreaS
 import { emergencyCategory, reportNumber } from '../core/reports';
 import { EmergencyReportSheet } from '../components/EmergencyReportSheet';
 import { GisMapViewport } from '../components/GisMapViewport';
+import { NearestHydrantPanel } from '../components/NearestHydrantPanel';
 import { MapLayersStrip } from '../components/MapLayersStrip';
 import { MapSearchOverlay } from '../components/MapSearchOverlay';
 import { PathfindingSheet } from '../components/PathfindingSheet';
@@ -66,14 +68,28 @@ function formatDistanceMeters(meters: number): string {
   return meters < 1000 ? `${Math.round(meters)} m` : `${(meters / 1000).toFixed(2)} km`;
 }
 
-export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
-  onNavigate,
-}) => {
+/** Shows both places in the upper part of the map, above the hydrant panel. */
+function viewportAbovePanel(a: GeoPoint, b: GeoPoint): MapViewport {
+  // Metres per pixel at the latitude of Uzbekistan are 59 000 / 2^zoom.
+  const zoom = Math.max(6, Math.min(17, Math.log2((59_000 * 140) / Math.max(GeoUtils.distanceMeters(a, b), 1))));
+  const shiftM = (window.innerHeight * 0.12 * 59_000) / 2 ** zoom;
+  return {
+    centerLat: (a.lat + b.lat) / 2 - shiftM / 111_195,
+    centerLon: (a.lon + b.lon) / 2,
+    zoom: googleZoomToCanvasZoom(zoom),
+  };
+}
+
+export const MapScreen: React.FC<{
+  onNavigate: (route: AppRoute) => void;
+  findHydrant?: boolean;
+}> = ({ onNavigate, findHydrant = false }) => {
   const {
     state,
     regions,
     categories,
     mapMarkers,
+    allObjects,
     syncQueue,
     savedOfflineAreas,
     submitReport,
@@ -122,6 +138,10 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
   // Set only when the pin was dropped at a GPS fix; a hand-placed pin has no measured accuracy.
   const [emergencyPinFix, setEmergencyPinFix] = useState<LocationFix | null>(null);
   const [submittingEmergency, setSubmittingEmergency] = useState(false);
+
+  // Nearest working hydrant to a fire
+  const [hydrantMode, setHydrantMode] = useState(findHydrant);
+  const [firePoint, setFirePoint] = useState<GeoPoint | null>(null);
 
   // Road directions to a registered object
   const [pathfindingOpen, setPathfindingOpen] = useState(false);
@@ -337,6 +357,32 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
     setPathfindingOpen(true);
   };
 
+  const openHydrantSearch = (fire: GeoPoint | null) => {
+    setSelectedMarker(null);
+    setEmergencyMode(false);
+    setEmergencyPin(null);
+    setMeasureMode(false);
+    setMeasurePoints([]);
+    setPathfindingOpen(false);
+    setShowRouteOnMap(false);
+    setHydrantMode(true);
+    setFirePoint(fire);
+  };
+
+  const closeHydrantSearch = () => {
+    if (!hydrantMode) return;
+    setHydrantMode(false);
+    setFirePoint(null);
+    setShowRouteOnMap(false);
+  };
+
+  const handleHydrantChosen = useCallback((fire: GeoPoint, hydrant: GisRegistryItem) => {
+    setRouteOrigin(fire);
+    setRouteDestination(hydrant);
+    setShowRouteOnMap(true);
+    setViewport(viewportAbovePanel(fire, hydrant.markerCoordinate));
+  }, []);
+
   const handleJumpToArea = (area: OfflineAreaRecord) => {
     const center = boundsCenter(area.bounds);
     const mlZoom = Math.max(5, Math.min(15, (area.minZoom + area.maxZoom) / 2));
@@ -355,12 +401,12 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
         offlineMode={state.isEffectiveOffline}
         baseMapType={baseMapType}
         activeDetails={activeDetails}
-        exclusiveMapTap={measureMode || emergencyMode}
+        exclusiveMapTap={measureMode || emergencyMode || (hydrantMode && !firePoint)}
         viewport={viewport}
         onViewportChange={setViewport}
         measurePoints={measurePoints}
         userLocation={userLocation}
-        emergencyPin={emergencyPin}
+        emergencyPin={emergencyPin ?? firePoint}
         emergencyModeActive={emergencyMode}
         activeRoutePoints={activeRoutePoints}
         activeRouteWarning={routeHazards.length > 0}
@@ -386,9 +432,12 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
             ? (pt) => setMeasurePoints((prev) => [...prev, pt])
             : emergencyMode
             ? (pt) => setEmergencyPin(pt)
+            : hydrantMode && !firePoint
+            ? setFirePoint
             : () => setSelectedMarker(null)
         }
         onMapLongPress={(pt) => {
+          closeHydrantSearch();
           setEmergencyMode(true);
           setEmergencyPin(pt);
         }}
@@ -466,6 +515,21 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
         </div>
       )}
 
+      {hydrantMode && (
+        <NearestHydrantPanel
+          locale={locale}
+          fire={firePoint}
+          markers={mapMarkers}
+          objects={allObjects}
+          offline={state.isEffectiveOffline}
+          routeError={directionsError}
+          onUseGps={() => void handleCaptureGps(true).then((fix) => fix && setFirePoint(fix.point))}
+          onChangeFire={() => openHydrantSearch(null)}
+          onChoose={handleHydrantChosen}
+          onClose={closeHydrantSearch}
+        />
+      )}
+
       {/* Right-side compact floating controls toolbar */}
       <div className="absolute right-3 top-[40%] -translate-y-1/2 z-10 flex flex-col gap-1.5 rounded-2xl bg-[var(--surface)]/92 border border-[var(--outline)]/50 p-1.5 shadow-xl backdrop-blur-sm">
         <button
@@ -485,6 +549,7 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
         <button
           type="button"
           onClick={() => {
+            closeHydrantSearch();
             setEmergencyMode((v) => !v);
             if (emergencyMode) setEmergencyPin(null);
           }}
@@ -562,6 +627,7 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
         <button
           type="button"
           onClick={() => {
+            closeHydrantSearch();
             setMeasureMode((m) => !m);
             if (measureMode) setMeasurePoints([]);
           }}
@@ -598,7 +664,7 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
       </div>
 
       {/* Floating Map Details Strip (Relyef, Tirbandlik, Jamoat transporti, Velosiped, Yana) */}
-      {layersStripOpen && (
+      {layersStripOpen && !hydrantMode && (
         <div className="absolute bottom-[126px] left-3.5 z-10 max-w-[calc(100%-5rem)]">
           <MapLayersStrip
             locale={locale}
@@ -637,7 +703,7 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
       )}
 
       {/* Bottom-left stacked HUD badges */}
-      <div className="absolute bottom-3.5 left-3.5 z-10 flex flex-col gap-2 items-start max-w-[calc(100%-9.5rem)]">
+      <div className={`${hydrantMode ? 'hidden' : 'flex'} absolute bottom-3.5 left-3.5 z-10 flex-col gap-2 items-start max-w-[calc(100%-9.5rem)]`}>
         {showRouteOnMap && directions && (
           <button
             type="button"
@@ -691,6 +757,18 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
         </button>
       </div>
 
+      {!hydrantMode && (
+        <button
+          type="button"
+          onClick={() => openHydrantSearch(null)}
+          data-testid="map_nearest_hydrant_button"
+          className="absolute bottom-[70px] right-3.5 z-10 h-12 px-4 rounded-2xl bg-red-600 text-white font-extrabold text-xs inline-flex items-center gap-2 shadow-xl hover:opacity-95 cursor-pointer"
+        >
+          <Flame className="w-4 h-4" />
+          <span>{L10n.text(locale, 'nearestHydrant')}</span>
+        </button>
+      )}
+
       {/* Bottom-right Add Registry Item FAB */}
       <button
         type="button"
@@ -725,6 +803,7 @@ export const MapScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
           setSelectedMarker(null);
         }}
         onFindRoute={(m) => void handleOpenPathfindingForMarker(m)}
+        onFindHydrant={(m) => openHydrantSearch(m.markerCoordinate)}
         onOpenPassport={(id) => {
           setSelectedMarker(null);
           onNavigate({ name: 'passport', objectId: id });

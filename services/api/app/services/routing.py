@@ -11,6 +11,32 @@ from app.services.geometry import validate_geometry
 MAX_DISTANCE_TO_ROAD_M = 5000
 
 
+def road_distances(origin: tuple[float, float], destinations: list[tuple[float, float]]) -> list[dict | None]:
+    """Road distance and driving time from one point to each of the others; None where no road leads."""
+    coordinates = ";".join(f"{lon},{lat}" for lon, lat in [origin, *destinations])
+    try:
+        with httpx.Client(timeout=8) as client:
+            response = client.get(f"{settings.osrm_url.rstrip('/')}/table/v1/driving/{coordinates}",
+                                  params={"sources": "0", "destinations": ";".join(str(i + 1) for i in range(len(destinations))),
+                                          "annotations": "distance,duration"})
+            if response.status_code != 400:
+                response.raise_for_status()
+            result = response.json()
+        if result.get("code") in {"NoTable", "NoSegment"}:
+            return [None] * len(destinations)
+        if result.get("code") != "Ok":
+            raise ValueError("No authorized routing result")
+        if result["sources"][0]["distance"] > MAX_DISTANCE_TO_ROAD_M:
+            return [None] * len(destinations)
+        return [None if distance is None or duration is None or place["distance"] > MAX_DISTANCE_TO_ROAD_M
+                else {"distance_m": distance, "duration_s": duration}
+                for distance, duration, place in zip(result["distances"][0], result["durations"][0],
+                                                     result["destinations"], strict=True)]
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
+        raise HTTPException(503, {"code": "ROUTING_UNAVAILABLE",
+                                  "message": "Yo‘l masofasini hisoblash xizmati hozir mavjud emas."}) from exc
+
+
 def road_route(origin: tuple[float, float], destination: tuple[float, float]) -> dict:
     """The fastest car route between two (longitude, latitude) points."""
     coordinates = f"{origin[0]},{origin[1]};{destination[0]},{destination[1]}"

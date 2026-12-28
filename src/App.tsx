@@ -200,7 +200,7 @@ export const App: React.FC = () => {
       case 'home':
         return <HomeScreen onNavigate={navigateTo} />;
       case 'map':
-        return <MapScreen onNavigate={navigateTo} />;
+        return <MapScreen onNavigate={navigateTo} findHydrant={currentRoute.findHydrant} />;
       case 'auth':
         return (
           <AuthScreen

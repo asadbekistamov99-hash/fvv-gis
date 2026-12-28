@@ -367,7 +367,7 @@ export type MapDetailLayer = 'relief' | 'traffic' | 'transit' | 'cycling' | 'str
 
 export type AppRoute =
   | { name: 'home' }
-  | { name: 'map' }
+  | { name: 'map'; findHydrant?: boolean }
   | { name: 'registry' }
   | { name: 'objectForm'; objectId: string | null }
   | { name: 'passport'; objectId: string }
