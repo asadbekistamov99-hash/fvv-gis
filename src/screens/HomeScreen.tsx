@@ -4,6 +4,7 @@ import {
   ExternalLink,
   Flame,
   ListChecks,
+  LogIn,
   Map as MapIcon,
   Phone,
   Send,
@@ -120,6 +121,25 @@ export const HomeScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = (
           <span>{L10n.text(locale, 'reports')}</span>
         </button>
       </div>
+
+      {!state.account && (
+        <button
+          type="button"
+          onClick={() => onNavigate({ name: 'auth' })}
+          data-testid="home_login_button"
+          className="w-full h-12 rounded-2xl bg-[var(--surface)] border border-[var(--primary)]/50 text-[var(--primary)] font-bold text-sm flex items-center justify-center gap-2 hover:bg-[var(--primary)]/10 cursor-pointer"
+        >
+          <LogIn className="w-4 h-4" />
+          <span>
+            {L10n.pick(
+              locale,
+              'Tizimga kirish (Fuqaro / Xodim)',
+              'Войти в систему (Гражданин / Сотрудник)',
+              'Sign in (Citizen / Employee)'
+            )}
+          </span>
+        </button>
+      )}
 
       {/* Emergency Contacts Directory */}
       <SectionCard title={L10n.pick(locale, 'Favqulodda aloqa raqamlari', 'Экстренные номера', 'Emergency contacts')}>

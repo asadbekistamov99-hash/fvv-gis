@@ -2,17 +2,57 @@ import React, { useEffect } from 'react';
 import {
   AlertTriangle,
   Bolt,
+  CheckCircle2,
+  Clock,
   Droplets,
   Flame,
   Fuel,
+  HelpCircle,
   Inbox,
   MapPin,
   RefreshCw,
+  ShieldAlert,
+  Wrench,
   X,
+  XCircle,
 } from 'lucide-react';
 import { AppLocale } from '../types/gis';
 import { L10n } from '../core/localization';
 import { statusColor } from '../theme/colors';
+
+function statusIconFor(value: string) {
+  switch (value) {
+    case 'working':
+    case 'published':
+    case 'approved':
+    case 'resolved':
+    case 'active':
+    case 'settled':
+      return CheckCircle2;
+    case 'faulty':
+    case 'failed':
+    case 'rejected':
+    case 'blocked':
+    case 'critical':
+      return XCircle;
+    case 'under_maintenance':
+    case 'in_progress':
+      return Wrench;
+    case 'conflict':
+    case 'requires_correction':
+    case 'high':
+      return ShieldAlert;
+    case 'pending':
+    case 'queued_offline':
+    case 'submitted':
+    case 'received':
+    case 'assigned':
+    case 'under_review':
+      return Clock;
+    default:
+      return HelpCircle;
+  }
+}
 
 export const StatusPill: React.FC<{ value: string; locale: AppLocale; className?: string }> = ({
   value,
@@ -20,16 +60,18 @@ export const StatusPill: React.FC<{ value: string; locale: AppLocale; className?
   className = '',
 }) => {
   const color = statusColor(value);
+  const Icon = statusIconFor(value);
   return (
     <span
-      className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-extrabold border ${className}`}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold border whitespace-nowrap ${className}`}
       style={{
         color,
         backgroundColor: `${color}2e`,
         borderColor: `${color}80`,
       }}
     >
-      {L10n.text(locale, value)}
+      <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+      <span>{L10n.text(locale, value)}</span>
     </span>
   );
 };
@@ -158,6 +200,9 @@ export const ConfirmDialog: React.FC<{
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
       onClick={onDismiss}
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
     >
       <div
         className="w-full max-w-md rounded-2xl bg-[var(--surface)] border border-[var(--outline)] p-6 shadow-2xl space-y-4"
@@ -208,6 +253,9 @@ export const ModalSheet: React.FC<{
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs sm:p-4"
       onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={title ?? 'Dialog'}
     >
       <div
         className={`w-full ${maxWidthClass} max-h-[88vh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-[var(--surface)] border border-[var(--outline)]/70 shadow-2xl overflow-hidden`}

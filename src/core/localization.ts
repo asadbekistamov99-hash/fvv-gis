@@ -1065,6 +1065,124 @@ const STRINGS: Record<string, Record<AppLocale, string>> = {
   fileReadFailedMsg: { uz: 'fayl o‘qilmadi', ru: 'не удалось прочитать файл', en: 'could not read file' },
   trafficFast: { uz: 'Tez', ru: 'Быстро', en: 'Fast' },
   trafficSlow: { uz: 'Sekin', ru: 'Медленно', en: 'Slow' },
+  dashboard: { uz: 'Boshqaruv paneli', ru: 'Дашборд', en: 'Dashboard' },
+  failed: { uz: 'Xatolik', ru: 'Ошибка', en: 'Failed' },
+  pending: { uz: 'Kutilmoqda', ru: 'В ожидании', en: 'Pending' },
+  settled: { uz: 'Bajarilgan', ru: 'Выполнено', en: 'Settled' },
+  googleDemoSignIn: {
+    uz: 'Google orqali kirish',
+    ru: 'Войти через Google',
+    en: 'Continue with Google',
+  },
+  employeeSignInTab: {
+    uz: 'Xodimlar uchun kirish',
+    ru: 'Вход для сотрудников',
+    en: 'Employee sign in',
+  },
+  citizenSignInTab: {
+    uz: 'Fuqarolar uchun',
+    ru: 'Для граждан',
+    en: 'For citizens',
+  },
+  demoBannerTitle: {
+    uz: 'DEMO REJIM · SINTETIK MA’LUMOTLAR',
+    ru: 'ДЕМО-РЕЖИМ · СИНТЕТИЧЕСКИЕ ДАННЫЕ',
+    en: 'DEMO MODE · SYNTHETIC DATA',
+  },
+  auditLogTitle: {
+    uz: 'Audit tarixi',
+    ru: 'Журнал аудита',
+    en: 'Audit history',
+  },
+  exportJson: {
+    uz: 'JSON eksport (DEMO)',
+    ru: 'Экспорт JSON (ДЕМО)',
+    en: 'Export JSON (DEMO)',
+  },
+  exportCsv: {
+    uz: 'CSV eksport (DEMO)',
+    ru: 'Экспорт CSV (ДЕМО)',
+    en: 'Export CSV (DEMO)',
+  },
+  resetDemoData: {
+    uz: 'Demo bazani tiklash',
+    ru: 'Сбросить демо-данные',
+    en: 'Reset demo data',
+  },
+  overdueInspections: {
+    uz: 'Kechikkan inspeksiyalar',
+    ru: 'Просроченные проверки',
+    en: 'Overdue inspections',
+  },
+  totalObjects: {
+    uz: 'Jami obyektlar',
+    ru: 'Всего объектов',
+    en: 'Total objects',
+  },
+  openReports: {
+    uz: 'Ochiq murojaatlar',
+    ru: 'Открытые обращения',
+    en: 'Open reports',
+  },
+  hazardousObjects: {
+    uz: 'Xavfli obyektlar',
+    ru: 'Опасные объекты',
+    en: 'Hazardous objects',
+  },
+  switchDemoAccount: {
+    uz: 'Demo hisobni almashtirish',
+    ru: 'Сменить демо-аккаунт',
+    en: 'Switch demo account',
+  },
+  passwordChangeTitle: {
+    uz: 'Birinchi kirish: parolni almashtiring',
+    ru: 'Первый вход: смените пароль',
+    en: 'First sign-in: change password',
+  },
+  checklistTitle: {
+    uz: 'Tekshiruv varaqasi (Checklist)',
+    ru: 'Чек-лист проверки',
+    en: 'Inspection checklist',
+  },
+  recommendation: {
+    uz: 'Tavsiya',
+    ru: 'Рекомендация',
+    en: 'Recommendation',
+  },
+  confirmInspection: {
+    uz: 'Inspeksiyani tasdiqlash',
+    ru: 'Подтвердить проверку',
+    en: 'Confirm inspection',
+  },
+  transportFireTruck: {
+    uz: 'O‘t o‘chirish mashinasi',
+    ru: 'Пожарная машина',
+    en: 'Fire truck',
+  },
+  transportAmbulance: {
+    uz: 'Tez yordam',
+    ru: 'Скорая помощь',
+    en: 'Ambulance',
+  },
+  transportRescueVan: {
+    uz: 'Qutqaruv texnikasi',
+    ru: 'Спасательный транспорт',
+    en: 'Rescue vehicle',
+  },
+  transportServiceCar: {
+    uz: 'Xizmat avtomobili',
+    ru: 'Служебный автомобиль',
+    en: 'Service car',
+  },
+  active: { uz: 'Faol', ru: 'Активен', en: 'Active' },
+  blocked: { uz: 'Bloklangan', ru: 'Заблокирован', en: 'Blocked' },
+  low: { uz: 'Past', ru: 'Низкий', en: 'Low' },
+  medium: { uz: 'O‘rta', ru: 'Средний', en: 'Medium' },
+  high: { uz: 'Yuqori', ru: 'Высокий', en: 'High' },
+  critical: { uz: 'Favqulodda muhim', ru: 'Критический', en: 'Critical' },
+  trackingCode: { uz: 'Murojaat raqami', ru: 'Номер обращения', en: 'Tracking code' },
+  assignedTo: { uz: 'Biriktirilgan xodim', ru: 'Ответственный', en: 'Assigned employee' },
+  storageMode: { uz: 'Saqlash tizimi', ru: 'Хранилище', en: 'Storage engine' },
 };
 
 export const L10n = {
