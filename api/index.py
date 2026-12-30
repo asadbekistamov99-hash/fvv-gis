@@ -85,10 +85,10 @@ def unavailable(message: str):
     return application
 
 
-url = database_url()
-if not url:
-    app = unavailable("Ma’lumotlar bazasi hali ulanmagan")
-else:
+def create_app():
+    url = database_url()
+    if not url:
+        return unavailable("Ma’lumotlar bazasi hali ulanmagan")
     os.environ["DATABASE_URL"] = url
     os.environ["APP_ENV"] = "development"
     os.environ["LIVE_INTAKE_ENABLED"] = "false"
@@ -99,8 +99,13 @@ else:
     os.environ.setdefault("OSRM_URL", "https://routing.openstreetmap.de/routed-car")
     try:
         prepare_database()
-        from app.main import app
+        from app.main import app as api
     except Exception as problem:
         # The message can contain the database address.
         logger.error("database_preparation_failed error_type=%s", type(problem).__name__)
-        raise RuntimeError("The database could not be prepared") from None
+        return unavailable("Ma’lumotlar bazasi tayyorlanmadi")
+    return api
+
+
+# Vercel looks for this name at the top level of the file.
+app = create_app()
