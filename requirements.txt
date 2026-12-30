@@ -1,0 +1,17 @@
+# Vercel installs these for api/index.py, the evaluation copy. The real server uses services/api/uv.lock.
+fastapi>=0.115,<1
+SQLAlchemy>=2.0,<3
+alembic>=1.14,<2
+pydantic>=2.9,<3
+pydantic-settings>=2.7,<3
+psycopg[binary]>=3.2,<4
+GeoAlchemy2>=0.17,<1
+httpx>=0.28,<1
+redis>=5,<9
+rq>=2,<4
+PyJWT[crypto]>=2.10,<3
+pyotp>=2.9,<3
+python-multipart>=0.0.20,<1
+phonenumbers>=9,<10
+shapely>=2,<3
+google-auth[requests]>=2,<3

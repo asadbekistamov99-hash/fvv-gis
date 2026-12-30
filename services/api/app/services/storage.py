@@ -5,7 +5,6 @@ import socket
 import struct
 from pathlib import Path
 
-import boto3
 from fastapi import HTTPException
 
 from app.core.config import settings
@@ -25,6 +24,8 @@ def inspect_content(content: bytes, claimed_type: str | None) -> str:
 
 
 def s3_client():
+    import boto3
+
     return boto3.client("s3", endpoint_url=settings.s3_endpoint_url,
                         aws_access_key_id=settings.s3_access_key,
                         aws_secret_access_key=settings.s3_secret_key)

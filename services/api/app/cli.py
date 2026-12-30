@@ -59,6 +59,19 @@ def chosen_password() -> str:
     return strong_password(value)
 
 
+def create_administrator(db, login: str, password: str, name: str, synthetic: bool) -> User:
+    seed_catalog(db)
+    user = User(login=valid_login(login), password_hash=hash_password(password), full_name=name,
+                role="super_administrator", employee_status="verified", is_synthetic=synthetic)
+    db.add(user)
+    db.flush()
+    db.add(UserProfile(user_id=user.id))
+    db.add(RoleAssignment(user_id=user.id, role_id="super_administrator", max_sensitivity="confidential"))
+    db.add(AuditLog(actor_id=user.id, action="admin.bootstrapped", target_type="user", target_id=user.id))
+    db.commit()
+    return user
+
+
 def shown_password(args, password: str) -> dict:
     return {} if args.ask_password else {"temporary_password": password}
 
@@ -133,15 +146,7 @@ def main():
                 parser.error(str(problem))
             if db.scalar(select(User.id).where(User.login == login)):
                 parser.error("Login already exists; use reset-password or the audited administration workflow")
-            seed_catalog(db)
-            user = User(login=login, password_hash=hash_password(password), full_name=args.name, role="super_administrator", employee_status="verified",
-                        is_synthetic=args.synthetic)
-            db.add(user)
-            db.flush()
-            db.add(UserProfile(user_id=user.id))
-            db.add(RoleAssignment(user_id=user.id, role_id="super_administrator", max_sensitivity="confidential"))
-            db.add(AuditLog(actor_id=user.id, action="admin.bootstrapped", target_type="user", target_id=user.id))
-            db.commit()
+            user = create_administrator(db, login, password, args.name, args.synthetic)
             result = {"id": user.id, "login": login, **shown_password(args, password), "mfa_required": True}
         print(json.dumps(result, ensure_ascii=False))
 

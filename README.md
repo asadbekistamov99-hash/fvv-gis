@@ -63,6 +63,16 @@ Murojaat yuborish uchun tizimga kirish kerak; tarmoqsiz yozilgani navbatda turad
 
 Obyektni tarmoqsiz tahrirlash mumkin, ko‘rib chiqish va nashr etish esa tarmoq talab qiladi. Nashr etilgan obyekt xodimlarga ko‘rinadi. Forma ichida “Fuqarolar xaritasida ko‘rsatish mumkin” belgilangan bo‘lsa, tekshiruvchi uni pasport sahifasidagi alohida tugma bilan fuqarolarga chiqaradi. Hudud rahbari murojaatlarni Profil bo‘limidan ko‘rib chiqadi.
 
+### Vercel’da sinov nusxasi
+
+`api/index.py` API’ni Vercel’da ishga tushiradi: faqat namunaviy ma’lumot bilan ko‘rib chiqish uchun, haqiqiy server o‘rniga emas.
+
+1. Vercel loyihasi → **Storage → Create Database → Neon (Postgres)** va uni loyihaga ulang (`DATABASE_URL` o‘zi yoziladi).
+2. **Settings → Environment Variables**: `ADMIN_LOGIN` va `ADMIN_PASSWORD` (kamida 8 belgi, harf va raqam).
+3. **Deployments → Redeploy**. Birinchi so‘rovda jadvallar, demo ma’lumot va bosh administrator yaratiladi.
+
+Cheklovlari: biriktirilgan fayllar saqlanib qolmaydi, demo hisoblarning paroli hammaga ma’lum, haqiqiy ma’lumot qabul qilinmaydi.
+
 ### Haqiqiy serverga qo‘yish
 
 Docker o‘rnatilgan server va unga yo‘naltirilgan domen kerak:
