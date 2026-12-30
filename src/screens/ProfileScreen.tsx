@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { APP_LOCALES, L10n } from '../core/localization';
+import { userSession } from '../core/authSession';
 import { useApp } from '../context/AppContext';
 import { AppRoute, accountHandle, canAccountManageReports } from '../types/gis';
 import { BrandLogo } from '../components/BrandLogo';
@@ -266,6 +267,7 @@ export const ProfileScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> 
       >
         <ChangePasswordForm
           locale={locale}
+          session={userSession}
           onChanged={() => {
             setPasswordModalOpen(false);
             showMessage(L10n.text(locale, 'passwordChangedMsg'));

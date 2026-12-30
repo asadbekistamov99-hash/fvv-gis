@@ -1,5 +1,10 @@
 # Verification results
 
+## Administrator sign-in from the ordinary page, 2026-12-30
+
+- API suite: **99 passed**; web app: **40 passed**; type check, lint and production build clean.
+- Browser, phone size: an administrator created with a chosen password signed in with login and password, connected an authenticator, reached the panel, changed the password there and was refused with the old one. No session was left on the device.
+
 ## Registering hydrants in the field, 2026-12-28
 
 - Web app: type check and lint clean, **39 tests passed**, production build succeeded. The API code did not change.

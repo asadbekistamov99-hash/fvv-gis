@@ -22,6 +22,7 @@ import {
   rejectEmployee,
   resetEmployeePassword,
 } from '../data/adminUsersApi';
+import { ChangePasswordForm } from '../components/ChangePasswordForm';
 import { useApp } from '../context/AppContext';
 import { AppRoute, REVIEW_LIFECYCLES, UserAccountEntity, accountHandle } from '../types/gis';
 import { ReportTriage } from '../components/ReportTriage';
@@ -79,6 +80,7 @@ export const AdminScreen: React.FC<{
   const [resetTarget, setResetTarget] = useState<UserAccountEntity | null>(null);
   const [issuedPassword, setIssuedPassword] = useState<{ login: string; password: string } | null>(null);
   const [tab, setTab] = useState<AdminTab>('objects');
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [subView, setSubView] = useState<AdminSubView>({ kind: 'dashboard' });
   const [users, setUsers] = useState<AdminUserEntry[]>([]);
   const [usersError, setUsersError] = useState<string | null>(null);
@@ -213,6 +215,17 @@ export const AdminScreen: React.FC<{
 
           <button
             type="button"
+            onClick={() => setPasswordModalOpen(true)}
+            title={L10n.text(locale, 'changePassword')}
+            aria-label={L10n.text(locale, 'changePassword')}
+            data-testid="admin_change_password_button"
+            className="h-9 w-9 rounded-xl border border-[var(--outline)] text-[var(--ink)] inline-flex items-center justify-center hover:bg-[var(--surface-elevated)] cursor-pointer"
+          >
+            <KeyRound className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
             onClick={onCloseAdmin}
             data-testid="admin_lock_button"
             className="h-9 px-3.5 rounded-xl bg-[var(--error)] text-white text-xs font-extrabold inline-flex items-center gap-1.5 hover:opacity-95 cursor-pointer shadow-sm"
@@ -222,6 +235,21 @@ export const AdminScreen: React.FC<{
           </button>
         </div>
       </header>
+
+      <ModalSheet
+        open={passwordModalOpen}
+        onClose={() => setPasswordModalOpen(false)}
+        title={L10n.text(locale, 'changePassword')}
+      >
+        <ChangePasswordForm
+          locale={locale}
+          session={adminSession}
+          onChanged={() => {
+            setPasswordModalOpen(false);
+            showMessage(L10n.text(locale, 'passwordChangedMsg'));
+          }}
+        />
+      </ModalSheet>
 
       {/* Isolated Admin Workspace Shell: Separate Sidebar + Admin Main Viewport */}
       <div className="flex-1 flex min-h-0">

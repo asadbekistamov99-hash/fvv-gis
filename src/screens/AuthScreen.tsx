@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Map as MapIcon, ShieldCheck, UserRound } from 'lucide-react';
 import { callApi } from '../core/apiClient';
-import { userSession } from '../core/authSession';
+import { adminSession, userSession } from '../core/authSession';
 import { L10n, apiErrorText } from '../core/localization';
 import { useApp } from '../context/AppContext';
-import { AppRoute, UserAccountEntity, isAccountEmployee } from '../types/gis';
+import { AppRoute, UserAccountEntity, isAccountAdmin, isAccountEmployee } from '../types/gis';
 import { BrandLogo } from '../components/BrandLogo';
 import { SectionCard } from '../components/CommonComponents';
 import { EmployeeApplicationForm } from '../components/EmployeeApplicationForm';
@@ -60,6 +60,12 @@ export const AuthScreen: React.FC<{
   );
 
   const handleSignedIn = async (account: UserAccountEntity) => {
+    if (isAccountAdmin(account)) {
+      // Administrators work in the panel, whose session is not remembered on the device.
+      onAuthenticated({ name: 'home' });
+      userSession.handOverTo(adminSession);
+      return;
+    }
     await completeSignIn();
     onAuthenticated(isAccountEmployee(account) ? { name: 'registry' } : { name: 'home' });
   };

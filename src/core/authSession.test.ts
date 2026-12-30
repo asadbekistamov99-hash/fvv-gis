@@ -56,6 +56,19 @@ test('the admin session is never written to storage', async () => {
   assert.equal(stored.size, 0);
 });
 
+test('a session handed over to the panel leaves no copy on the device', async () => {
+  const session = await signedIn();
+  const panel = new AuthSession(null);
+  session.handOverTo(panel);
+  assert.equal(session.getAccount(), null);
+  assert.equal(stored.size, 0);
+  assert.equal(panel.getAccount()?.id, 'u1');
+  requests = [];
+  respond = () => [200, {}];
+  await panel.request('/admin/users');
+  assert.deepEqual(requests.map((r) => [r.path, r.token]), [['/admin/users', 'access-1']]);
+});
+
 test('a password that still needs MFA does not sign the user in', async () => {
   respond = () => [200, { mfa_required: true, mfa_setup_required: true, mfa_challenge_token: 't' }];
   const session = new AuthSession(KEY);

@@ -1,11 +1,16 @@
 import React, { useState } from 'react';
-import { userSession } from '../core/authSession';
+import { AuthSession } from '../core/authSession';
 import { L10n, apiErrorText } from '../core/localization';
 import { isStrongPassword } from '../core/password';
 import { AppLocale } from '../types/gis';
 
-export const ChangePasswordForm: React.FC<{ locale: AppLocale; onChanged: () => void }> = ({
+export const ChangePasswordForm: React.FC<{
+  locale: AppLocale;
+  session: AuthSession;
+  onChanged: () => void;
+}> = ({
   locale,
+  session,
   onChanged,
 }) => {
   const [current, setCurrent] = useState('');
@@ -22,7 +27,7 @@ export const ChangePasswordForm: React.FC<{ locale: AppLocale; onChanged: () => 
     setBusy(true);
     setError(null);
     try {
-      await userSession.changePassword(current, next);
+      await session.changePassword(current, next);
       onChanged();
     } catch (err) {
       setError(apiErrorText(locale, err));

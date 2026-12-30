@@ -1,4 +1,5 @@
 import argparse
+import getpass
 import json
 import sys
 from pathlib import Path
@@ -11,7 +12,7 @@ from app.core.security import hash_password, temporary_password
 from app.db.base import utcnow
 from app.db.session import SessionLocal
 from app.models import AuditLog, AuthSession, MFAChallenge, Organization, Region, RoleAssignment, User, UserProfile
-from app.schemas.auth import valid_login
+from app.schemas.auth import strong_password, valid_login
 from app.seed import seed_catalog, seed_demo
 
 
@@ -48,6 +49,20 @@ def import_regions(db, collection: dict, source: str) -> dict:
     return {"status": "imported", "regions": sorted(loaded), "without_boundary": missing}
 
 
+def chosen_password() -> str:
+    """Asked for at the terminal, or read from standard input, so that it stays out of the command history."""
+    value = getpass.getpass("Yangi parol: ") if sys.stdin.isatty() else sys.stdin.readline().rstrip("\r\n")
+    if not 6 <= len(value) <= 128:
+        raise ValueError("The password must have 6 to 128 characters")
+    if len(value) < 8:
+        print("Warning: this password is short; change it to a longer one soon", file=sys.stderr)
+    return strong_password(value)
+
+
+def shown_password(args, password: str) -> dict:
+    return {} if args.ask_password else {"temporary_password": password}
+
+
 def main():
     parser = argparse.ArgumentParser(description="FVV GIS operator commands")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -56,9 +71,11 @@ def main():
     admin = sub.add_parser("create-admin", help="Bootstrap administrator; MFA required at first login")
     admin.add_argument("--login", required=True)
     admin.add_argument("--name", required=True)
+    admin.add_argument("--ask-password", action="store_true", help="Choose the password instead of getting a temporary one")
     admin.add_argument("--synthetic", action="store_true")
     reset = sub.add_parser("reset-password", help="A new temporary password, printed once")
     reset.add_argument("--login", required=True)
+    reset.add_argument("--ask-password", action="store_true", help="Choose the password instead of getting a temporary one")
     reset.add_argument("--reset-mfa", action="store_true", help="Also forget a lost authenticator app")
     regions = sub.add_parser("import-regions", help="Approved region boundaries as WGS84 GeoJSON with UZ-… codes")
     regions.add_argument("--file", type=Path, required=True, help="- reads standard input")
@@ -93,7 +110,10 @@ def main():
             user = db.scalar(select(User).where(User.login == args.login.strip().lower(), User.deleted_at.is_(None)))
             if user is None:
                 parser.error("No account has this login")
-            password = temporary_password()
+            try:
+                password = chosen_password() if args.ask_password else temporary_password()
+            except ValueError as problem:
+                parser.error(str(problem))
             user.password_hash = hash_password(password)
             if args.reset_mfa:
                 user.mfa_secret, user.mfa_enabled = None, False
@@ -104,15 +124,15 @@ def main():
             db.add(AuditLog(action="operator.password_reset", target_type="user", target_id=user.id,
                             details={"mfa_reset": args.reset_mfa}))
             db.commit()
-            result = {"login": user.login, "temporary_password": password}
+            result = {"login": user.login, **shown_password(args, password)}
         else:
             try:
                 login = valid_login(args.login)
+                password = chosen_password() if args.ask_password else temporary_password()
             except ValueError as problem:
                 parser.error(str(problem))
             if db.scalar(select(User.id).where(User.login == login)):
                 parser.error("Login already exists; use reset-password or the audited administration workflow")
-            password = temporary_password()
             seed_catalog(db)
             user = User(login=login, password_hash=hash_password(password), full_name=args.name, role="super_administrator", employee_status="verified",
                         is_synthetic=args.synthetic)
@@ -122,7 +142,7 @@ def main():
             db.add(RoleAssignment(user_id=user.id, role_id="super_administrator", max_sensitivity="confidential"))
             db.add(AuditLog(actor_id=user.id, action="admin.bootstrapped", target_type="user", target_id=user.id))
             db.commit()
-            result = {"id": user.id, "login": login, "temporary_password": password, "mfa_required": True}
+            result = {"id": user.id, "login": login, **shown_password(args, password), "mfa_required": True}
         print(json.dumps(result, ensure_ascii=False))
 
 

@@ -214,6 +214,15 @@ export class AuthSession {
     this.clear();
   }
 
+  /** Moves the signed-in session to another holder; the server keeps it as it is. */
+  handOverTo(target: AuthSession): void {
+    const { record, accessToken } = this;
+    if (!record) return;
+    this.clear();
+    target.accessToken = accessToken;
+    target.setRecord(record);
+  }
+
   /** Signs out on this device at once, then asks the server to revoke the session if it is reachable. */
   async signOut(): Promise<void> {
     const { record, accessToken } = this;

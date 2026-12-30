@@ -326,6 +326,25 @@ def operator(db, monkeypatch, capsys, *arguments):
     return json.loads(capsys.readouterr().out)
 
 
+def test_operator_can_choose_the_administrator_password(client, db, monkeypatch, capsys):
+    import io
+
+    login = new_login()
+    def typed(value):
+        monkeypatch.setattr("sys.stdin", io.StringIO(value + "\n"))
+    typed("abcdefg")
+    with pytest.raises(SystemExit):
+        operator(db, monkeypatch, capsys, "create-admin", "--login", login, "--name", "SINTETIK Admin", "--synthetic", "--ask-password")
+    typed("abc1234")
+    created = operator(db, monkeypatch, capsys, "create-admin", "--login", login, "--name", "SINTETIK Admin", "--synthetic", "--ask-password")
+    assert "abc1234" not in json.dumps(created)
+    assert sign_in(client, login, "abc1234").json()["mfa_setup_required"]
+    typed("boshqa-parol-9")
+    operator(db, monkeypatch, capsys, "reset-password", "--login", login, "--ask-password")
+    assert sign_in(client, login, "abc1234").status_code == 401
+    assert sign_in(client, login, "boshqa-parol-9").status_code == 200
+
+
 def test_operator_creates_and_recovers_an_administrator(client, db, monkeypatch, capsys):
     login = new_login()
     created = operator(db, monkeypatch, capsys, "create-admin", "--login", login, "--name", "SINTETIK Admin", "--synthetic")
