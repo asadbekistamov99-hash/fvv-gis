@@ -20,7 +20,7 @@ Kirish va rollar backend orqali ishlaydi (pastdagi [Backend](#backend-servicesap
 
 - **Fuqarolar** Google hisobi orqali kiradi; hisob birinchi kirishda o‘zi ochiladi. SMS ishlatilmaydi.
 - **Xodimlar** login va parol bilan kiradi. Yangi xodim ariza yuborib login-parolini o‘zi tanlaydi, ichki ma’lumotlar administrator tasdiqlagandan keyin ochiladi. Parolni xodim Profil bo‘limida almashtiradi; unutsa, administrator panelidagi “Yangi parol” vaqtinchalik parol beradi.
-- **Administratorlar** login va paroldan tashqari autentifikator ilovasidagi kodni kiritadi (birinchi kirishda sozlanadi). Admin paneli: `Ctrl+Shift+S`; uning sessiyasi sahifa yangilansa tugaydi.
+- **Administratorlar** login va paroldan tashqari autentifikator ilovasidagi kodni kiritadi (birinchi kirishda sozlanadi). Admin paneli oddiy “Xodim” kirishidan yoki `Ctrl+Shift+S` orqali ochiladi; uning sessiyasi sahifa yangilansa tugaydi.
 - Bitta loginga 15 daqiqada 10 ta noto‘g‘ri paroldan keyin kirish vaqtincha yopiladi.
 - Xodimning operativ ruxsatini (odatda 8 soat) server beradi.
 

@@ -1,4 +1,4 @@
-import { UserAccountEntity } from '../types/gis';
+import { UserAccountEntity, isAccountAdmin } from '../types/gis';
 import { ApiError, ApiRequest, callApi } from './apiClient';
 
 const USER_SESSION_KEY = 'fvv_gis_session_v1';
@@ -86,7 +86,11 @@ export class AuthSession {
   private readonly listeners = new Set<() => void>();
 
   /** Without a storage key the session lives in memory and ends when the page is closed. */
-  constructor(private readonly storageKey: string | null) {
+  constructor(
+    private readonly storageKey: string | null,
+    /** Holds the session instead when an administrator signs in here. */
+    private readonly administrators: AuthSession | null = null
+  ) {
     this.record = this.readStored();
   }
 
@@ -165,12 +169,12 @@ export class AuthSession {
   }
 
   async verifyMfa(token: string, code: string): Promise<UserAccountEntity> {
-    return this.accept(
-      await callApi<SessionResponse>('/auth/mfa/verify', {
-        method: 'POST',
-        body: { challenge_token: token, code, device_id: DEVICE_ID },
-      })
-    );
+    const response = await callApi<SessionResponse>('/auth/mfa/verify', {
+      method: 'POST',
+      body: { challenge_token: token, code, device_id: DEVICE_ID },
+    });
+    const holder = isAccountAdmin(toAccount(response.user)) ? this.administrators : null;
+    return (holder ?? this).accept(response);
   }
 
   /** Calls the API as the signed-in user, renewing the short-lived access token when needed. */
@@ -212,15 +216,6 @@ export class AuthSession {
   async deleteAccount(): Promise<void> {
     await this.request('/users/me', { method: 'DELETE' });
     this.clear();
-  }
-
-  /** Moves the signed-in session to another holder; the server keeps it as it is. */
-  handOverTo(target: AuthSession): void {
-    const { record, accessToken } = this;
-    if (!record) return;
-    this.clear();
-    target.accessToken = accessToken;
-    target.setRecord(record);
   }
 
   /** Signs out on this device at once, then asks the server to revoke the session if it is reachable. */
@@ -314,7 +309,7 @@ export class AuthSession {
   }
 }
 
-export const userSession = new AuthSession(USER_SESSION_KEY);
-
 /** The admin panel signs in separately and is never remembered across page loads. */
 export const adminSession = new AuthSession(null);
+
+export const userSession = new AuthSession(USER_SESSION_KEY, adminSession);

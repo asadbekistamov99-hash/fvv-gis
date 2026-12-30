@@ -56,17 +56,17 @@ test('the admin session is never written to storage', async () => {
   assert.equal(stored.size, 0);
 });
 
-test('a session handed over to the panel leaves no copy on the device', async () => {
-  const session = await signedIn();
+test('an administrator who signs in on the ordinary page gets the panel session only', async () => {
   const panel = new AuthSession(null);
-  session.handOverTo(panel);
+  const session = new AuthSession(KEY, panel);
+  respond = () => [200, tokens(1, 'super_administrator')];
+  await session.verifyMfa('challenge', '123456');
   assert.equal(session.getAccount(), null);
   assert.equal(stored.size, 0);
   assert.equal(panel.getAccount()?.id, 'u1');
-  requests = [];
-  respond = () => [200, {}];
-  await panel.request('/admin/users');
-  assert.deepEqual(requests.map((r) => [r.path, r.token]), [['/admin/users', 'access-1']]);
+  respond = () => [200, tokens(2)];
+  await session.verifyMfa('challenge', '123456');
+  assert.equal(session.getAccount()?.id, 'u1');
 });
 
 test('a password that still needs MFA does not sign the user in', async () => {

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Map as MapIcon, ShieldCheck, UserRound } from 'lucide-react';
 import { callApi } from '../core/apiClient';
-import { adminSession, userSession } from '../core/authSession';
+import { userSession } from '../core/authSession';
 import { L10n, apiErrorText } from '../core/localization';
 import { useApp } from '../context/AppContext';
 import { AppRoute, UserAccountEntity, isAccountAdmin, isAccountEmployee } from '../types/gis';
@@ -61,9 +61,8 @@ export const AuthScreen: React.FC<{
 
   const handleSignedIn = async (account: UserAccountEntity) => {
     if (isAccountAdmin(account)) {
-      // Administrators work in the panel, whose session is not remembered on the device.
+      // The panel has opened by itself; this is what stays behind it.
       onAuthenticated({ name: 'home' });
-      userSession.handOverTo(adminSession);
       return;
     }
     await completeSignIn();
