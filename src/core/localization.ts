@@ -844,9 +844,9 @@ const STRINGS: Record<string, Record<AppLocale, string>> = {
     en: 'Back to admin panel',
   },
   adminClosedMsg: {
-    uz: 'Admin paneli yopildi. Qayta kirish uchun yana tasdiqlash kerak.',
-    ru: 'Панель администратора закрыта. Для входа снова потребуется подтверждение.',
-    en: 'Admin panel closed. You will need to verify again to re-enter.',
+    uz: 'Administrator hisobidan chiqildi.',
+    ru: 'Выполнен выход из учётной записи администратора.',
+    en: 'Signed out of the administrator account.',
   },
   adminPasswordRequiredHint: {
     uz: 'Yopilgandan so‘ng qayta kirish parol va autentifikator bilan amalga oshiriladi',
@@ -1228,15 +1228,10 @@ const STRINGS: Record<string, Record<AppLocale, string>> = {
   assignedTo: { uz: 'Biriktirilgan xodim', ru: 'Ответственный', en: 'Assigned employee' },
   storageMode: { uz: 'Saqlash tizimi', ru: 'Хранилище', en: 'Storage engine' },
   adminPanelButton: { uz: 'Admin panel', ru: 'Админ-панель', en: 'Admin panel' },
-  openAdminPanelNow: {
-    uz: 'Admin panelini ochish',
-    ru: 'Открыть админ-панель',
-    en: 'Open Admin panel',
-  },
   adminUseDedicatedLoginMsg: {
-    uz: 'Administrator hisobi uchun «Admin panel» tugmasidan foydalaning.',
-    ru: 'Для входа администратора используйте кнопку «Админ-панель».',
-    en: 'Use the «Admin panel» button to sign in as an administrator.',
+    uz: 'Administrator login va parol bilan kiradi.',
+    ru: 'Администратор входит по логину и паролю.',
+    en: 'Administrators sign in with a login and password.',
   },
   registrationClosedMsg: {
     uz: 'Xodim hisoblari faqat administrator tomonidan yaratiladi.',

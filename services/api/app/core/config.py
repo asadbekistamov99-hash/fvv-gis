@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     secret_key: str = secrets.token_urlsafe(48)
     access_token_minutes: int = 5
     refresh_token_days: int = 30
+    # Administrators confirm each sign-in with an authenticator code. Only an evaluation copy may turn it off.
+    admin_mfa_required: bool = True
     google_client_id: str = ""
     allow_synthetic_registration: bool = True
     registration_organization_ids: str = ""
@@ -64,6 +66,8 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def check_security(self):
         if not self.is_development:
+            if not self.admin_mfa_required:
+                raise ValueError("Production requires ADMIN_MFA_REQUIRED")
             if not self.public_database_url or self.public_database_url == self.database_url:
                 raise ValueError("Production requires a separate restricted PUBLIC_DATABASE_URL")
             if "secret_key" not in self.model_fields_set or len(self.secret_key) < 40:

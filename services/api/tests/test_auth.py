@@ -327,7 +327,7 @@ def test_administrator_creates_employee_with_login_and_password(client, db):
     assert create({"login": "blocked.by.role", "full_name": "Blocked"}, by=employee_headers).status_code == 403
 
 
-def test_each_sign_in_form_takes_only_its_own_accounts(client, db):
+def test_admin_form_takes_only_administrators(client, db):
     admin, employee = staff(db, "super_administrator"), staff(db)
     db.commit()
 
@@ -336,10 +336,23 @@ def test_each_sign_in_form_takes_only_its_own_accounts(client, db):
 
     assert via("employee", employee.login).status_code == 200
     assert via("admin", admin.login).json()["mfa_required"]
-    assert via("employee", admin.login).json()["detail"]["code"] == "ADMIN_USE_DEDICATED_LOGIN"
+    assert via("employee", admin.login).json()["mfa_required"]
     assert via("admin", employee.login).json()["detail"]["code"] == "ADMIN_ROLE_REQUIRED"
     # The role is not revealed to someone who does not know the password.
-    assert via("employee", admin.login, "notogri1").json()["detail"]["code"] == "invalid_credentials"
+    assert via("admin", employee.login, "notogri1").json()["detail"]["code"] == "invalid_credentials"
+
+
+def test_evaluation_copy_can_sign_administrators_in_without_a_code(client, db, monkeypatch):
+    admin = staff(db, "super_administrator")
+    db.commit()
+    monkeypatch.setattr(settings, "admin_mfa_required", False)
+    tokens = sign_in(client, admin.login).json()
+    assert client.get("/api/v1/admin/users", headers=bearer(tokens)).status_code == 200
+    renewed = client.post("/api/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
+    assert renewed.status_code == 200, renewed.text
+    # Once codes are required again, a session without one ends.
+    monkeypatch.setattr(settings, "admin_mfa_required", True)
+    assert client.get("/api/v1/admin/users", headers=bearer(renewed.json())).status_code == 403
 
 
 def test_device_logout_revokes_access_and_refresh(client):

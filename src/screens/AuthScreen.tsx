@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Lock, Map as MapIcon, ShieldCheck } from 'lucide-react';
+import { Map as MapIcon, ShieldCheck } from 'lucide-react';
 import { callApi } from '../core/apiClient';
 import { userSession } from '../core/authSession';
 import { L10n, apiErrorText } from '../core/localization';
 import { useApp } from '../context/AppContext';
-import { AppRoute, UserAccountEntity, isAccountAdmin, isAccountEmployee } from '../types/gis';
+import { UserAccountEntity, isAccountAdmin } from '../types/gis';
 import { BrandLogo } from '../components/BrandLogo';
 import { SectionCard } from '../components/CommonComponents';
 import { GoogleSignIn } from '../components/GoogleSignIn';
@@ -26,10 +26,9 @@ interface PublicConfig {
 }
 
 export const AuthScreen: React.FC<{
-  onAuthenticated: (nextRoute: AppRoute) => void;
+  onAuthenticated: () => void;
   onOpenPublicMap: () => void;
-  onOpenAdminLogin: (prefillLogin?: string) => void;
-}> = ({ onAuthenticated, onOpenPublicMap, onOpenAdminLogin }) => {
+}> = ({ onAuthenticated, onOpenPublicMap }) => {
   const { state, completeSignIn } = useApp();
   const locale = state.locale;
 
@@ -69,12 +68,9 @@ export const AuthScreen: React.FC<{
   );
 
   const handleSignedIn = async (account: UserAccountEntity) => {
-    if (isAccountAdmin(account)) {
-      onAuthenticated({ name: 'home' });
-      return;
-    }
-    await completeSignIn();
-    onAuthenticated(isAccountEmployee(account) ? { name: 'registry' } : { name: 'home' });
+    onAuthenticated();
+    // An administrator's registry loads by itself.
+    if (!isAccountAdmin(account)) await completeSignIn();
   };
 
   const handleGoogleCredential = async (credential: string) => {
@@ -129,7 +125,6 @@ export const AuthScreen: React.FC<{
             session={userSession}
             audience="employee"
             onSignedIn={handleSignedIn}
-            onAdminRedirect={(typedLogin) => onOpenAdminLogin(typedLogin)}
             testAccounts={acceptsTestAccounts ? TEST_EMPLOYEES : []}
           />
 
@@ -174,7 +169,7 @@ export const AuthScreen: React.FC<{
         </div>
       </SectionCard>
 
-      <div className="grid grid-cols-2 gap-2.5">
+      <div className="grid gap-2.5">
         <button
           type="button"
           onClick={onOpenPublicMap}
@@ -183,16 +178,6 @@ export const AuthScreen: React.FC<{
         >
           <MapIcon className="w-4 h-4 text-[var(--primary)] shrink-0" />
           <span>{L10n.text(locale, 'publicMap')}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onOpenAdminLogin()}
-          data-testid="auth_admin_button"
-          className="min-h-[44px] h-11 rounded-xl border border-[var(--primary)]/50 bg-[var(--surface)] px-3 text-xs sm:text-sm font-bold text-[var(--ink)] flex items-center justify-center gap-1.5 hover:bg-[var(--surface-elevated)] cursor-pointer whitespace-nowrap"
-        >
-          <Lock className="w-4 h-4 text-[var(--primary)] shrink-0" />
-          <span>{L10n.text(locale, 'adminPanelButton')}</span>
         </button>
       </div>
 

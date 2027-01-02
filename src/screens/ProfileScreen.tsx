@@ -19,7 +19,6 @@ import {
   AppRoute,
   accountHandle,
   canAccountManageReports,
-  isAccountEmployee,
 } from '../types/gis';
 import { BrandLogo } from '../components/BrandLogo';
 import { ChangePasswordForm } from '../components/ChangePasswordForm';
@@ -34,8 +33,8 @@ import {
 
 export const ProfileScreen: React.FC<{
   onNavigate: (route: AppRoute) => void;
-  onOpenAdminLogin?: () => void;
-}> = ({ onNavigate, onOpenAdminLogin }) => {
+  onOpenAdminPanel: () => void;
+}> = ({ onNavigate, onOpenAdminPanel }) => {
   const {
     state,
     adminUnlocked,
@@ -202,10 +201,10 @@ export const ProfileScreen: React.FC<{
 
       {/* Operational Tools Links */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {(isAccountEmployee(state.account) || adminUnlocked) && onOpenAdminLogin && (
+        {adminUnlocked && (
           <button
             type="button"
-            onClick={onOpenAdminLogin}
+            onClick={onOpenAdminPanel}
             data-testid="profile_admin_panel_button"
             className="min-h-[44px] h-12 px-4 rounded-2xl bg-[var(--primary-container)]/40 border border-[var(--primary)]/50 text-sm font-bold text-[var(--ink)] flex items-center justify-center gap-2 hover:bg-[var(--primary-container)]/70 cursor-pointer whitespace-nowrap"
           >

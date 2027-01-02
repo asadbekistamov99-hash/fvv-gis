@@ -1030,16 +1030,11 @@ function createApiRouter(): express.Router {
     res.status(201).json(createSessionResponse(admin, req.body?.device_id));
   });
 
-  // Password login for employees and administrators with strict audience separation
+  // Password login for employees and administrators; the admin form refuses other accounts
   api.post('/auth/login', (req, res) => {
     const login = String(req.body?.login || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
-    const audience =
-      req.body?.audience === 'admin'
-        ? 'admin'
-        : req.body?.audience === 'employee'
-          ? 'employee'
-          : null;
+    const audience = req.body?.audience;
     if (!checkRateLimit(`login:${req.ip}:${login}`, 15)) {
       detailError(res, 429, 'RATE_LIMITED', 'Too many login attempts');
       return;
@@ -1047,15 +1042,6 @@ function createApiRouter(): express.Router {
     const user = store.users.find((u) => u.is_active && u.login?.toLowerCase() === login);
     if (!user || !verifyPassword(password, user.password_hash)) {
       detailError(res, 401, 'INVALID_CREDENTIALS', 'Invalid login or password');
-      return;
-    }
-    if (audience === 'employee' && isAdmin(user)) {
-      detailError(
-        res,
-        403,
-        'ADMIN_USE_DEDICATED_LOGIN',
-        'Administrator must sign in via the Admin panel button.'
-      );
       return;
     }
     if (audience === 'admin' && !isAdmin(user)) {

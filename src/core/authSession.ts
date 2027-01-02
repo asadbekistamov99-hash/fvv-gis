@@ -2,6 +2,7 @@ import { UserAccountEntity, isAccountAdmin } from '../types/gis';
 import { ApiError, ApiRequest, callApi } from './apiClient';
 
 const USER_SESSION_KEY = 'fvv_gis_session_v1';
+const ADMIN_SESSION_KEY = 'fvv_gis_admin_session_v1';
 const DEVICE_ID = 'web';
 
 interface ServerUser {
@@ -89,7 +90,9 @@ export class AuthSession {
   constructor(
     private readonly storageKey: string | null,
     /** Holds the session instead when an administrator signs in here. */
-    private readonly administrators: AuthSession | null = null
+    private readonly administrators: AuthSession | null = null,
+    /** "tab" keeps the session through a page reload, until the tab is closed. */
+    private readonly lifetime: 'device' | 'tab' = 'device'
   ) {
     this.record = this.readStored();
   }
@@ -127,7 +130,7 @@ export class AuthSession {
     password: string,
     audience?: 'employee' | 'admin'
   ): Promise<PasswordResult> {
-    const resolvedAudience = audience ?? (this.storageKey === null ? 'admin' : 'employee');
+    const resolvedAudience = audience ?? (this.administrators ? 'employee' : 'admin');
     const response = await callApi<SessionResponse | MfaRequiredResponse>('/auth/login', {
       method: 'POST',
       body: { login, password, device_id: DEVICE_ID, audience: resolvedAudience },
@@ -263,6 +266,10 @@ export class AuthSession {
     }
   }
 
+  private get storage(): Storage {
+    return this.lifetime === 'tab' ? sessionStorage : localStorage;
+  }
+
   private async rotateToken(): Promise<void> {
     if (this.storageKey && this.persisted) this.record = this.readStored();
     const current = this.record;
@@ -307,8 +314,8 @@ export class AuthSession {
     this.record = record;
     if (this.storageKey) {
       try {
-        if (record) localStorage.setItem(this.storageKey, JSON.stringify(record));
-        else localStorage.removeItem(this.storageKey);
+        if (record) this.storage.setItem(this.storageKey, JSON.stringify(record));
+        else this.storage.removeItem(this.storageKey);
         this.persisted = true;
       } catch {
         // The session continues in memory until the page is closed.
@@ -321,7 +328,7 @@ export class AuthSession {
   private readStored(): SessionRecord | null {
     if (!this.storageKey) return null;
     try {
-      const parsed = JSON.parse(localStorage.getItem(this.storageKey) ?? 'null') as SessionRecord | null;
+      const parsed = JSON.parse(this.storage.getItem(this.storageKey) ?? 'null') as SessionRecord | null;
       return parsed?.refreshToken && parsed.account?.id ? parsed : null;
     } catch {
       return null;
@@ -329,7 +336,7 @@ export class AuthSession {
   }
 }
 
-/** The admin panel signs in separately and is never remembered across page loads. */
-export const adminSession = new AuthSession(null);
+/** An administrator's session ends with the browser tab. */
+export const adminSession = new AuthSession(ADMIN_SESSION_KEY, null, 'tab');
 
 export const userSession = new AuthSession(USER_SESSION_KEY, adminSession);

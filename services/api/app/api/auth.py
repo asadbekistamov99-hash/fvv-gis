@@ -158,16 +158,18 @@ def login(payload: PasswordLoginRequest, db: Session = Depends(get_db)):
         db.commit()
         raise error(401, "invalid_credentials", "Login yoki parol noto‘g‘ri")
     intake_allowed(user.is_synthetic)
-    if payload.audience == "employee" and user.role in ADMIN_ROLES:
-        raise error(403, "ADMIN_USE_DEDICATED_LOGIN", "Administrator “Admin panel” tugmasi orqali kiradi")
     if payload.audience == "admin" and user.role not in ADMIN_ROLES:
         raise error(403, "ADMIN_ROLE_REQUIRED", "Bu oyna faqat administratorlar uchun")
-    if user.role in ADMIN_ROLES or user.mfa_enabled:
+    if needs_mfa(user):
         return start_mfa(db, user)
     result = issue_session(db, user, payload.device_id)
     audit(db, "auth.login_password", user.id)
     db.commit()
     return result
+
+
+def needs_mfa(user: User) -> bool:
+    return settings.admin_mfa_required and (user.role in ADMIN_ROLES or user.mfa_enabled)
 
 
 def start_mfa(db: Session, user: User) -> dict:
@@ -251,7 +253,7 @@ def optional_user(credentials: HTTPAuthorizationCredentials | None = Depends(bea
         raise error(401, "session_revoked", "Sessiya bekor qilingan")
     if claims.get("epoch") != user.policy_epoch:
         raise error(401, "policy_changed", "Ruxsatlar o‘zgardi; sessiyani yangilang")
-    if (user.role in ADMIN_ROLES or user.mfa_enabled) and not session.mfa_verified:
+    if needs_mfa(user) and not session.mfa_verified:
         raise error(403, "mfa_required", "Ikki bosqichli tasdiqlash kerak")
     return user
 
@@ -277,7 +279,7 @@ def refresh(payload: RefreshRequest, db: Session = Depends(get_db)):
         raise error(401, "refresh_reuse", "Sessiya xavfsizlik sababli bekor qilindi")
     if not session or session.revoked_at or old.expires_at <= utcnow() or not user or not user.is_active or user.deleted_at:
         raise error(401, "session_revoked", "Sessiya bekor qilingan")
-    if (user.role in ADMIN_ROLES or user.mfa_enabled) and not session.mfa_verified:
+    if needs_mfa(user) and not session.mfa_verified:
         session.revoked_at = utcnow()
         db.commit()
         raise error(401, "mfa_required", "Ikki bosqichli tasdiqlash bilan qayta kiring")

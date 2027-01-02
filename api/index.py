@@ -93,6 +93,7 @@ def create_app():
     os.environ["APP_ENV"] = "development"
     os.environ["LIVE_INTAKE_ENABLED"] = "false"
     os.environ["STORAGE_BACKEND"] = "local"
+    os.environ.setdefault("ADMIN_MFA_REQUIRED", "false")
     os.environ["UPLOAD_DIRECTORY"] = "/tmp/uploads"
     # All instances must agree on the key; the database address is already a secret they share.
     os.environ.setdefault("SECRET_KEY", hashlib.sha256(f"fvv-session-key:{url}".encode()).hexdigest())

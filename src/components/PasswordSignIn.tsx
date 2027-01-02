@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BadgeCheck, KeyRound, Lock, ShieldCheck } from 'lucide-react';
-import { ApiError } from '../core/apiClient';
+import { ArrowLeft, BadgeCheck, KeyRound, ShieldCheck } from 'lucide-react';
 import { AuthSession } from '../core/authSession';
 import { L10n, apiErrorText } from '../core/localization';
 import { AppLocale, UserAccountEntity } from '../types/gis';
@@ -22,8 +21,6 @@ export const PasswordSignIn: React.FC<{
   audience?: 'employee' | 'admin';
   /** Optional pre-filled login name (e.g. when redirected to Admin modal). */
   initialLogin?: string;
-  /** Called when an administrator tries signing in on the employee tab. */
-  onAdminRedirect?: (login: string) => void;
   /** Test accounts offered for one-tap entry; empty on a real server. */
   testAccounts?: { login: string; password: string; label: string }[];
 }> = ({
@@ -33,7 +30,6 @@ export const PasswordSignIn: React.FC<{
   onCancel,
   audience,
   initialLogin = '',
-  onAdminRedirect,
   testAccounts = [],
 }) => {
   const [login, setLogin] = useState(initialLogin);
@@ -42,7 +38,6 @@ export const PasswordSignIn: React.FC<{
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [errorCode, setErrorCode] = useState<string | null>(null);
   const passwordInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -55,11 +50,9 @@ export const PasswordSignIn: React.FC<{
   const run = async (step: () => Promise<void>) => {
     setBusy(true);
     setError(null);
-    setErrorCode(null);
     try {
       await step();
     } catch (err) {
-      setErrorCode(err instanceof ApiError ? err.code : null);
       setError(apiErrorText(locale, err));
     } finally {
       setBusy(false);
@@ -144,7 +137,6 @@ export const PasswordSignIn: React.FC<{
             onClick={() => {
               setMfa(null);
               setError(null);
-              setErrorCode(null);
             }}
             className={SECONDARY_CLASS}
           >
@@ -170,7 +162,6 @@ export const PasswordSignIn: React.FC<{
       onSubmit={(e) => {
         e.preventDefault();
         if (!login.trim() || !password) {
-          setErrorCode(null);
           setError(L10n.text(locale, 'loginRequiredMsg'));
           return;
         }
@@ -238,22 +229,7 @@ export const PasswordSignIn: React.FC<{
         />
       </div>
 
-      {error && (
-        <div className="space-y-2">
-          <SignInError text={error} />
-          {errorCode === 'ADMIN_USE_DEDICATED_LOGIN' && onAdminRedirect && (
-            <button
-              type="button"
-              onClick={() => onAdminRedirect(login.trim())}
-              data-testid="auth_error_open_admin"
-              className="min-h-[44px] w-full rounded-xl border border-[var(--primary)]/50 bg-[var(--primary-container)]/40 text-xs font-bold text-[var(--primary)] inline-flex items-center justify-center gap-1.5 hover:bg-[var(--primary-container)]/70 cursor-pointer whitespace-nowrap"
-            >
-              <Lock className="w-3.5 h-3.5 shrink-0" />
-              <span>{L10n.text(locale, 'openAdminPanelNow')}</span>
-            </button>
-          )}
-        </div>
-      )}
+      {error && <SignInError text={error} />}
 
       <div className="flex gap-2.5">
         {onCancel && (
