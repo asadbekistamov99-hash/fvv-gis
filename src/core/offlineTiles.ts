@@ -26,10 +26,25 @@ export function setMapCacheOnly(value: boolean) {
 }
 
 const canStore = () => typeof caches !== 'undefined';
+let cachePromise: Promise<Cache> | null = null;
+
+function openMapCache(): Promise<Cache> {
+  if (!cachePromise) {
+    cachePromise = caches.open(CACHE_NAME).catch((err) => {
+      cachePromise = null;
+      throw err;
+    });
+  }
+  return cachePromise;
+}
 
 async function stored(url: string): Promise<Response | undefined> {
   if (!canStore()) return undefined;
-  return (await caches.open(CACHE_NAME)).match(mapCacheKey(url));
+  try {
+    return await (await openMapCache()).match(mapCacheKey(url));
+  } catch {
+    return undefined;
+  }
 }
 
 async function fetchMapResource(url: string, signal: AbortSignal): Promise<Response> {

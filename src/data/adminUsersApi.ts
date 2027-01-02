@@ -115,3 +115,68 @@ export async function resetEmployeePassword(
   }>(`/admin/users/${userId}/password`, { method: 'POST' });
   return { login, password: temporary_password };
 }
+
+export interface AdminOrganization {
+  id: string;
+  name: string;
+  region_id: string | null;
+}
+
+export async function loadAdminOrganizations(session: AuthSession): Promise<AdminOrganization[]> {
+  try {
+    const { items } = await session.request<{ items: AdminOrganization[] }>('/organizations');
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+export interface CreateEmployeeParams {
+  login: string;
+  password?: string;
+  email?: string;
+  fullName: string;
+  phone?: string;
+  department?: string;
+  role: string;
+  regionId: string | null;
+  organizationId: string | null;
+  reference?: string;
+}
+
+export interface CreatedEmployeeResult {
+  id: string;
+  login: string;
+  temporaryPassword: string | null;
+}
+
+/** Creates a verified employee account with an admin-assigned login and password. */
+export async function createEmployee(
+  session: AuthSession,
+  params: CreateEmployeeParams
+): Promise<CreatedEmployeeResult> {
+  const res = await session.request<{
+    id: string;
+    login: string;
+    temporary_password: string | null;
+  }>('/admin/users', {
+    method: 'POST',
+    body: {
+      login: params.login.trim(),
+      password: params.password ? params.password : null,
+      email: params.email?.trim() ? params.email.trim().toLowerCase() : null,
+      full_name: params.fullName.trim(),
+      phone: params.phone?.trim() || null,
+      department: params.department?.trim() || '',
+      role: params.role,
+      region_id: params.regionId,
+      organization_id: params.organizationId,
+      reference: params.reference?.trim() || null,
+    },
+  });
+  return {
+    id: res.id,
+    login: res.login,
+    temporaryPassword: res.temporary_password ?? null,
+  };
+}

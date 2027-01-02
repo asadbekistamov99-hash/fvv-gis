@@ -111,21 +111,26 @@ export class AuthSession {
     };
   };
 
-  /** Citizens: the ID token that Google gave to this page. */
+  /** Employees and primary super-administrator Google sign-in. */
   async signInWithGoogle(credential: string): Promise<UserAccountEntity> {
-    return this.accept(
-      await callApi<SessionResponse>('/auth/google', {
-        method: 'POST',
-        body: { credential, device_id: DEVICE_ID },
-      })
-    );
+    const response = await callApi<SessionResponse>('/auth/google', {
+      method: 'POST',
+      body: { credential, device_id: DEVICE_ID },
+    });
+    const holder = isAccountAdmin(toAccount(response.user)) ? this.administrators : null;
+    return (holder ?? this).accept(response);
   }
 
   /** Employees and administrators. */
-  async signInWithPassword(login: string, password: string): Promise<PasswordResult> {
+  async signInWithPassword(
+    login: string,
+    password: string,
+    audience?: 'employee' | 'admin'
+  ): Promise<PasswordResult> {
+    const resolvedAudience = audience ?? (this.storageKey === null ? 'admin' : 'employee');
     const response = await callApi<SessionResponse | MfaRequiredResponse>('/auth/login', {
       method: 'POST',
-      body: { login, password, device_id: DEVICE_ID },
+      body: { login, password, device_id: DEVICE_ID, audience: resolvedAudience },
     });
     if ('mfa_required' in response) {
       return {
@@ -134,7 +139,22 @@ export class AuthSession {
         setupRequired: response.mfa_setup_required,
       };
     }
-    return { kind: 'signedIn', account: this.accept(response) };
+    const holder = isAccountAdmin(toAccount(response.user)) ? this.administrators : null;
+    return { kind: 'signedIn', account: (holder ?? this).accept(response) };
+  }
+
+  /** One-time first-run administrator setup when no admin exists yet on the server. */
+  async bootstrapAdmin(
+    login: string,
+    password: string,
+    fullName = 'Administrator'
+  ): Promise<UserAccountEntity> {
+    const response = await callApi<SessionResponse>('/auth/bootstrap-admin', {
+      method: 'POST',
+      body: { login: login.trim(), password, full_name: fullName.trim(), device_id: DEVICE_ID },
+    });
+    const holder = isAccountAdmin(toAccount(response.user)) ? this.administrators : null;
+    return (holder ?? this).accept(response);
   }
 
   /** Creates an employee account that waits for an administrator's approval, and signs in to it. */

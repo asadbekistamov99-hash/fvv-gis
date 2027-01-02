@@ -69,6 +69,21 @@ test('an administrator who signs in on the ordinary page gets the panel session 
   assert.equal(session.getAccount()?.id, 'u1');
 });
 
+test('a non-MFA administrator password sign-in gets the panel session only', async () => {
+  const panel = new AuthSession(null);
+  const session = new AuthSession(KEY, panel);
+  respond = () => [200, tokens(1, 'super_administrator')];
+  const result = await session.signInWithPassword('admin', 'secret123');
+  assert.equal(result.kind, 'signedIn');
+  assert.equal(requests.at(-1)?.body.audience, 'employee');
+  assert.equal(session.getAccount(), null);
+  assert.equal(stored.size, 0);
+  assert.equal(panel.getAccount()?.id, 'u1');
+
+  await panel.signInWithPassword('admin', 'secret123');
+  assert.equal(requests.at(-1)?.body.audience, 'admin');
+});
+
 test('a password that still needs MFA does not sign the user in', async () => {
   respond = () => [200, { mfa_required: true, mfa_setup_required: true, mfa_challenge_token: 't' }];
   const session = new AuthSession(KEY);
@@ -82,6 +97,20 @@ test('a Google credential signs the citizen in', async () => {
   const session = new AuthSession(KEY);
   assert.equal((await session.signInWithGoogle('id-token')).role, 'citizen');
   assert.equal(new AuthSession(KEY).getAccount()?.id, 'u1');
+});
+
+test('a Google credential for the primary super-admin opens the panel session only', async () => {
+  respond = (path, body) =>
+    path === '/auth/google' && body.credential === 'admin-id-token'
+      ? [200, tokens(1, 'super_administrator')]
+      : [401, {}];
+  const panel = new AuthSession(null);
+  const session = new AuthSession(KEY, panel);
+  const account = await session.signInWithGoogle('admin-id-token');
+  assert.equal(account.role, 'super_administrator');
+  assert.equal(session.getAccount(), null);
+  assert.equal(stored.size, 0);
+  assert.equal(panel.getAccount()?.role, 'super_administrator');
 });
 
 test('a role edited in storage is replaced by the server role', async () => {

@@ -290,6 +290,40 @@ def test_administrator_resets_a_forgotten_password(client, db, google):
     assert reset(employee.id, bearer(colleague)).status_code == 403
 
 
+def test_administrator_creates_employee_with_login_and_password(client, db):
+    from app.api.auth import issue_session
+    admin = staff(db, "system_administrator")
+    headers = bearer(issue_session(db, admin, mfa_verified=True))
+    employee = staff(db)
+    employee_headers = bearer(sign_in(client, employee.login).json())
+    db.commit()
+
+    def create(payload, by=headers):
+        return client.post("/api/v1/admin/users", headers=by, json=payload)
+
+    auto = create({"login": "yangi.xodim", "full_name": "Yangi Xodim", "role": "verified_employee", "region_id": "UZ-TK"})
+    assert auto.status_code == 201, auto.text
+    auto_body = auto.json()
+    assert auto_body["temporary_password"]
+    assert sign_in(client, "yangi.xodim", auto_body["temporary_password"]).status_code == 200
+
+    custom = create({
+        "login": "tayinlangan",
+        "password": "Assigned2026",
+        "full_name": "Tayinlangan Xodim",
+        "role": "infrastructure_inspector",
+        "region_id": "UZ-NW",
+    })
+    assert custom.status_code == 201, custom.text
+    assert custom.json()["temporary_password"] is None
+    assert sign_in(client, "tayinlangan", "Assigned2026").status_code == 200
+
+    assert create({"login": "yangi.xodim", "full_name": "Duplicate"}).status_code == 409
+    assert create({"login": "weak.pass", "password": "short", "full_name": "Weak Pass"}).status_code == 422
+    assert create({"login": "esc.admin", "full_name": "Escalated", "role": "system_administrator"}).status_code == 403
+    assert create({"login": "blocked.by.role", "full_name": "Blocked"}, by=employee_headers).status_code == 403
+
+
 def test_device_logout_revokes_access_and_refresh(client):
     tokens = apply(client)[1].json()
     assert client.post("/api/v1/auth/logout", headers=bearer(tokens)).status_code == 200

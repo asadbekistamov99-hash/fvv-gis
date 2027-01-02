@@ -10,7 +10,7 @@ import {
   MarkerCluster,
 } from '../types/gis';
 import { boundsToPolygonRing } from '../core/offlineMapManager';
-import { MAP_HOST, PLANET_URL, mapStyleUrl, mapTransformRequest } from '../core/offlineTiles';
+import { MAP_HOST, mapStyleUrl, mapTransformRequest } from '../core/offlineTiles';
 import { geometryParts } from '../core/geoUtils';
 import { statusMapHex } from '../theme/colors';
 
@@ -25,7 +25,6 @@ function buildSatelliteStyleSpec(darkTheme: boolean): StyleSpecification {
     name: 'FVV Satellite Imagery',
     glyphs: `${MAP_HOST}fonts/{fontstack}/{range}.pbf`,
     sources: {
-      [PLANET_SOURCE]: { type: 'vector', url: PLANET_URL },
       'esri-world-imagery': {
         type: 'raster',
         tiles: [
@@ -34,6 +33,22 @@ function buildSatelliteStyleSpec(darkTheme: boolean): StyleSpecification {
         tileSize: 256,
         maxzoom: 19,
         attribution: 'Powered by Esri | Esri, Maxar, Earthstar Geographics',
+      },
+      'esri-reference-labels': {
+        type: 'raster',
+        tiles: [
+          'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+        ],
+        tileSize: 256,
+        maxzoom: 19,
+      },
+      'esri-reference-roads': {
+        type: 'raster',
+        tiles: [
+          'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
+        ],
+        tileSize: 256,
+        maxzoom: 19,
       },
     },
     layers: [
@@ -44,6 +59,25 @@ function buildSatelliteStyleSpec(darkTheme: boolean): StyleSpecification {
         paint: {
           'raster-brightness-max': darkTheme ? 0.88 : 1.0,
           'raster-contrast': 0.08,
+          'raster-fade-duration': 120,
+        },
+      },
+      {
+        id: 'esri-satellite-roads',
+        type: 'raster',
+        source: 'esri-reference-roads',
+        paint: {
+          'raster-opacity': 0.72,
+          'raster-fade-duration': 120,
+        },
+      },
+      {
+        id: 'esri-satellite-labels',
+        type: 'raster',
+        source: 'esri-reference-labels',
+        paint: {
+          'raster-opacity': 0.95,
+          'raster-fade-duration': 120,
         },
       },
     ],
@@ -144,9 +178,9 @@ const DETAIL_LAYERS: Partial<Record<MapDetailLayer, string[]>> = {
   transit: ['fvv-transit-casing', 'fvv-transit-lines', 'fvv-transit-stops', 'fvv-transit-names'],
 };
 
-function addDetailLayers(map: maplibregl.Map) {
-  const hidden = { visibility: 'none' } as const;
-  const firstLabel = map.getStyle().layers.find((layer) => layer.type === 'symbol')?.id;
+function ensureElevationLayer(map: maplibregl.Map) {
+  if (map.getSource('fvv-elevation')) return;
+  const firstLabel = map.getStyle().layers?.find((layer) => layer.type === 'symbol')?.id;
   map.addSource('fvv-elevation', {
     type: 'raster-dem',
     tiles: [ELEVATION_TILES],
@@ -161,11 +195,16 @@ function addDetailLayers(map: maplibregl.Map) {
       id: 'fvv-relief-shade',
       type: 'hillshade',
       source: 'fvv-elevation',
-      layout: hidden,
+      layout: { visibility: 'none' },
       paint: { 'hillshade-exaggeration': 0.6 },
     },
     firstLabel
   );
+}
+
+function addDetailLayers(map: maplibregl.Map) {
+  if (!map.getSource(PLANET_SOURCE)) return;
+  const hidden = { visibility: 'none' } as const;
   const planet = { source: PLANET_SOURCE, layout: { ...hidden } } as const;
   const lines = { ...hidden, 'line-cap': 'round', 'line-join': 'round' } as const;
   const isRail: maplibregl.FilterSpecification = [
@@ -178,84 +217,97 @@ function addDetailLayers(map: maplibregl.Map) {
     ['get', 'class'],
     ['literal', ['railway', 'bus']],
   ];
-  map.addLayer({
-    ...planet,
-    id: 'fvv-relief-peaks',
-    type: 'symbol',
-    'source-layer': 'mountain_peak',
-    layout: {
-      ...hidden,
-      'text-field': [
-        'concat',
-        '▲ ',
-        ['coalesce', ['get', 'name'], ''],
-        ['case', ['has', 'ele'], ['concat', '\n', ['get', 'ele'], ' m'], ''],
-      ],
-      'text-font': ['Noto Sans Bold'],
-      'text-size': 11,
-    },
-    paint: { 'text-color': '#713F12', 'text-halo-color': '#FEF9C3', 'text-halo-width': 1.5 },
-  });
-  map.addLayer({
-    ...planet,
-    id: 'fvv-cycling-lines',
-    type: 'line',
-    'source-layer': 'transportation',
-    filter: ['any', ['==', ['get', 'subclass'], 'cycleway'], ['==', ['get', 'bicycle'], 'designated']],
-    layout: lines,
-    paint: { 'line-color': '#16A34A', 'line-width': 4, 'line-dasharray': [3, 1.5] },
-  });
-  map.addLayer({
-    ...planet,
-    id: 'fvv-transit-casing',
-    type: 'line',
-    'source-layer': 'transportation',
-    filter: isRail,
-    layout: lines,
-    paint: { 'line-color': '#FFFFFF', 'line-width': 5, 'line-opacity': 0.7 },
-  });
-  map.addLayer({
-    ...planet,
-    id: 'fvv-transit-lines',
-    type: 'line',
-    'source-layer': 'transportation',
-    filter: isRail,
-    layout: lines,
-    paint: {
-      'line-color': ['match', ['get', 'class'], 'transit', '#DC2626', '#2563EB'],
-      'line-width': 3,
-    },
-  });
-  map.addLayer({
-    ...planet,
-    id: 'fvv-transit-stops',
-    type: 'circle',
-    'source-layer': 'poi',
-    filter: isStop,
-    paint: {
-      'circle-color': ['match', ['get', 'class'], 'railway', '#DC2626', '#0D9488'],
-      'circle-radius': ['match', ['get', 'class'], 'railway', 6, 4],
-      'circle-stroke-width': 2,
-      'circle-stroke-color': '#FFFFFF',
-    },
-  });
-  map.addLayer({
-    ...planet,
-    id: 'fvv-transit-names',
-    type: 'symbol',
-    'source-layer': 'poi',
-    filter: isStop,
-    layout: {
-      ...hidden,
-      'text-field': ['coalesce', ['get', 'name'], ''],
-      'text-font': ['Noto Sans Regular'],
-      'text-size': 11,
-      'text-offset': [0, 0.9],
-      'text-anchor': 'top',
-      'text-optional': true,
-    },
-    paint: { 'text-color': '#0F172A', 'text-halo-color': '#FFFFFF', 'text-halo-width': 1.5 },
-  });
+  if (!map.getLayer('fvv-relief-peaks')) {
+    map.addLayer({
+      ...planet,
+      id: 'fvv-relief-peaks',
+      type: 'symbol',
+      'source-layer': 'mountain_peak',
+      layout: {
+        ...hidden,
+        'text-field': [
+          'concat',
+          '▲ ',
+          ['coalesce', ['get', 'name'], ''],
+          ['case', ['has', 'ele'], ['concat', '\n', ['get', 'ele'], ' m'], ''],
+        ],
+        'text-font': ['Noto Sans Bold'],
+        'text-size': 11,
+      },
+      paint: { 'text-color': '#713F12', 'text-halo-color': '#FEF9C3', 'text-halo-width': 1.5 },
+    });
+  }
+  if (!map.getLayer('fvv-cycling-lines')) {
+    map.addLayer({
+      ...planet,
+      id: 'fvv-cycling-lines',
+      type: 'line',
+      'source-layer': 'transportation',
+      filter: ['any', ['==', ['get', 'subclass'], 'cycleway'], ['==', ['get', 'bicycle'], 'designated']],
+      layout: lines,
+      paint: { 'line-color': '#16A34A', 'line-width': 4, 'line-dasharray': [3, 1.5] },
+    });
+  }
+  if (!map.getLayer('fvv-transit-casing')) {
+    map.addLayer({
+      ...planet,
+      id: 'fvv-transit-casing',
+      type: 'line',
+      'source-layer': 'transportation',
+      filter: isRail,
+      layout: lines,
+      paint: { 'line-color': '#FFFFFF', 'line-width': 5, 'line-opacity': 0.7 },
+    });
+  }
+  if (!map.getLayer('fvv-transit-lines')) {
+    map.addLayer({
+      ...planet,
+      id: 'fvv-transit-lines',
+      type: 'line',
+      'source-layer': 'transportation',
+      filter: isRail,
+      layout: lines,
+      paint: {
+        'line-color': ['match', ['get', 'class'], 'transit', '#DC2626', '#2563EB'],
+        'line-width': 3,
+      },
+    });
+  }
+  if (!map.getLayer('fvv-transit-stops')) {
+    map.addLayer({
+      ...planet,
+      id: 'fvv-transit-stops',
+      type: 'circle',
+      'source-layer': 'poi',
+      filter: isStop,
+      layout: hidden,
+      paint: {
+        'circle-color': ['match', ['get', 'class'], 'railway', '#DC2626', '#0D9488'],
+        'circle-radius': ['match', ['get', 'class'], 'railway', 6, 4],
+        'circle-stroke-width': 2,
+        'circle-stroke-color': '#FFFFFF',
+      },
+    });
+  }
+  if (!map.getLayer('fvv-transit-names')) {
+    map.addLayer({
+      ...planet,
+      id: 'fvv-transit-names',
+      type: 'symbol',
+      'source-layer': 'poi',
+      filter: isStop,
+      layout: {
+        ...hidden,
+        'text-field': ['coalesce', ['get', 'name'], ''],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': 11,
+        'text-offset': [0, 0.9],
+        'text-anchor': 'top',
+        'text-optional': true,
+      },
+      paint: { 'text-color': '#0F172A', 'text-halo-color': '#FFFFFF', 'text-halo-width': 1.5 },
+    });
+  }
 }
 
 function showDetailLayers(
@@ -263,13 +315,23 @@ function showDetailLayers(
   baseMapType: BaseMapType,
   activeDetails: Set<MapDetailLayer>
 ) {
-  // While the base map is being changed, the new map does not have the layers yet.
-  if (!map.getLayer('fvv-transit-names')) return;
+  const reliefOn = activeDetails.has('relief') || baseMapType === 'terrain';
+  if (reliefOn) {
+    try {
+      ensureElevationLayer(map);
+    } catch {
+      // Elevation overlay is optional.
+    }
+  }
   for (const [detail, layers] of Object.entries(DETAIL_LAYERS)) {
     const isOn =
       activeDetails.has(detail as MapDetailLayer) ||
       (detail === 'relief' && baseMapType === 'terrain');
-    layers.forEach((id) => map.setLayoutProperty(id, 'visibility', isOn ? 'visible' : 'none'));
+    layers.forEach((id) => {
+      if (map.getLayer(id)) {
+        map.setLayoutProperty(id, 'visibility', isOn ? 'visible' : 'none');
+      }
+    });
   }
 }
 
@@ -467,6 +529,8 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
     onMapLoadFailed,
   };
 
+  const currentStyleKeyRef = useRef<string>('');
+
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -474,6 +538,8 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
     let map: maplibregl.Map;
     try {
       const initialVp = propsRef.current.viewport;
+      const initialKey = `${darkTheme}:${baseMapType === 'satellite' ? 'satellite' : 'vector'}`;
+      currentStyleKeyRef.current = initialKey;
       map = new maplibregl.Map({
         container,
         style: resolveMapStyle(darkTheme, baseMapType),
@@ -485,7 +551,13 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
           [53.5, 35.0],
           [75.5, 47.5],
         ],
-        attributionControl: { compact: false },
+        fadeDuration: 100,
+        maxTileCacheSize: 256,
+        dragRotate: false,
+        pitchWithRotate: false,
+        touchPitch: false,
+        cooperativeGestures: false,
+        attributionControl: { compact: true },
         transformRequest: mapTransformRequest,
       });
     } catch {
@@ -494,6 +566,14 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
     }
 
     mapRef.current = map;
+
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            map.resize();
+          })
+        : null;
+    resizeObserver?.observe(container);
 
     const installLayers = () => {
       const p = propsRef.current;
@@ -509,7 +589,12 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
         savedAreaBounds: p.savedAreaBounds,
       });
 
-      if (!map.getSource('fvv-elevation')) addDetailLayers(map);
+      try {
+        addDetailLayers(map);
+        showDetailLayers(map, p.baseMapType, p.activeDetails);
+      } catch {
+        // Detail layers are optional; base map and markers still render.
+      }
 
       if (!map.getSource('fvv-geometries-source')) {
         map.addSource('fvv-geometries-source', { type: 'geojson', data: geomData });
@@ -713,11 +798,32 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
       styleArrived = true;
       installLayers();
     });
-    // Without its style there is no map; a single missing tile only leaves a gap.
-    map.on('error', () => {
-      if (!styleArrived) {
-        propsRef.current.onMapLoadFailed();
+
+    // Only report fatal style failure (not benign single-tile or font warnings).
+    map.on('error', (ev) => {
+      const msg = String((ev as { error?: { message?: string } })?.error?.message ?? '');
+      if (!styleArrived && /style|Failed to fetch|NetworkError|HTTP 5|HTTP 404/i.test(msg)) {
+        // Wait briefly before falling back in case a transient request is retrying.
+        if (msg.includes('/styles/')) {
+          propsRef.current.onMapLoadFailed();
+        }
       }
+    });
+
+    const interactiveLayers = [
+      'fvv-unclustered-markers',
+      'fvv-clusters-circle',
+      'fvv-lines-layer',
+      'fvv-polygons-layer',
+      'fvv-transit-stops',
+    ];
+    interactiveLayers.forEach((layerId) => {
+      map.on('mouseenter', layerId, () => {
+        map.getCanvas().style.cursor = 'pointer';
+      });
+      map.on('mouseleave', layerId, () => {
+        map.getCanvas().style.cursor = '';
+      });
     });
 
     map.on('dragstart', () => {
@@ -810,6 +916,22 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
         return;
       }
 
+      // Check lines and polygons (e.g. water/gas pipelines, reservoirs, zones)
+      const geometryLayers = ['fvv-lines-layer', 'fvv-polygons-layer'].filter((id) =>
+        Boolean(map.getLayer(id))
+      );
+      if (geometryLayers.length > 0) {
+        const geomHits = map.queryRenderedFeatures(e.point, { layers: geometryLayers });
+        const geomId = geomHits[0]?.properties?.id as string | undefined;
+        if (geomId) {
+          const found = p.markers.find((m) => m.id === geomId);
+          if (found) {
+            p.onMarkerTap(found);
+            return;
+          }
+        }
+      }
+
       if (p.onMapTap) {
         p.onMapTap({ lat: e.lngLat.lat, lon: e.lngLat.lng });
       }
@@ -823,10 +945,24 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
     });
 
     return () => {
+      resizeObserver?.disconnect();
       setStyleLoaded(false);
       map.remove();
       mapRef.current = null;
     };
+    // Keep a single WebGL instance; theme and base map switch smoothly via setStyle below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Smoothly switch theme or base map style without destroying the WebGL context
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const nextKey = `${darkTheme}:${baseMapType === 'satellite' ? 'satellite' : 'vector'}`;
+    if (currentStyleKeyRef.current === nextKey) return;
+    currentStyleKeyRef.current = nextKey;
+    setStyleLoaded(false);
+    map.setStyle(resolveMapStyle(darkTheme, baseMapType), { diff: false });
   }, [darkTheme, baseMapType]);
 
   // Update GeoJSON data whenever layers or activeDetails change
@@ -874,10 +1010,10 @@ export const UzbekistanRealMapView: React.FC<UzbekistanRealMapViewProps> = ({
       map.easeTo({
         center: [viewport.centerLon, viewport.centerLat],
         zoom: canvasZoomToMapLibre(viewport.zoom),
-        duration: 320,
+        duration: 240,
       });
     }
   }, [viewport]);
 
-  return <div ref={containerRef} className="w-full h-full" />;
+  return <div ref={containerRef} className="w-full h-full touch-none" />;
 };

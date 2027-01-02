@@ -7,6 +7,7 @@ import {
   Flame,
   Globe,
   Layers,
+  Loader2,
   LocateFixed,
   MapPin,
   Minus,
@@ -21,7 +22,12 @@ import {
   X,
 } from 'lucide-react';
 import { GeoUtils, localizedCategoryName, localizedRegionName } from '../core/geoUtils';
-import { LocationFix, requestBrowserGpsFix } from '../core/locationHelper';
+import {
+  GpsFailureReason,
+  LocationFix,
+  getGpsErrorMessage,
+  requestBrowserLocation,
+} from '../core/locationHelper';
 import { L10n, apiErrorText } from '../core/localization';
 import {
   OfflineAreaRecord,
@@ -91,6 +97,7 @@ export const MapScreen: React.FC<{
     categories,
     mapMarkers,
     allObjects,
+    getObjectById,
     syncQueue,
     savedOfflineAreas,
     submitReport,
@@ -115,7 +122,7 @@ export const MapScreen: React.FC<{
   const [markersListOpen, setMarkersListOpen] = useState(false);
   const [layersModalOpen, setLayersModalOpen] = useState(false);
   const [layersStripOpen, setLayersStripOpen] = useState(true);
-  const [baseMapType, setBaseMapType] = useState<BaseMapType>('satellite');
+  const [baseMapType, setBaseMapType] = useState<BaseMapType>('standard');
   const [activeDetails, setActiveDetails] = useState<Set<MapDetailLayer>>(
     () => new Set<MapDetailLayer>()
   );
@@ -126,6 +133,10 @@ export const MapScreen: React.FC<{
 
   // GPS tracking & Location
   const [trackingLocation, setTrackingLocation] = useState(false);
+  const [gpsBusy, setGpsBusy] = useState(false);
+  const [gpsFailureReason, setGpsFailureReason] = useState<GpsFailureReason | null>(null);
+  const [gpsFallbackModalOpen, setGpsFallbackModalOpen] = useState(false);
+  const [manualLocationMode, setManualLocationMode] = useState(false);
   const [userLocation, setUserLocation] = useState<GeoPoint | null>(null);
   const [gpsAccuracyM, setGpsAccuracyM] = useState<number | null>(null);
 
@@ -279,7 +290,7 @@ export const MapScreen: React.FC<{
     regionFilterId !== 'ALL' ||
     categoryFilterId !== 'ALL' ||
     statusFilter !== 'ALL' ||
-    baseMapType !== 'satellite' ||
+    baseMapType !== 'standard' ||
     activeDetails.size > 0;
 
   const handleToggleDetailLayer = (layer: MapDetailLayer) => {
@@ -315,20 +326,49 @@ export const MapScreen: React.FC<{
     });
   };
 
-  const handleCaptureGps = async (centerMap: boolean) => {
-    const fix = await requestBrowserGpsFix();
-    if (!fix) {
-      showMessage(L10n.text(locale, 'gpsUnavailableMsg'));
+  const applyManualLocation = (pt: GeoPoint, zoomLevel = 13) => {
+    setUserLocation(pt);
+    setGpsAccuracyM(null);
+    setRouteOrigin(pt);
+    setManualLocationMode(false);
+    setGpsFallbackModalOpen(false);
+    setViewport((vp) => ({
+      centerLat: pt.lat,
+      centerLon: pt.lon,
+      zoom: Math.max(vp.zoom, googleZoomToCanvasZoom(zoomLevel)),
+    }));
+    showMessage(
+      L10n.pick(
+        locale,
+        'Joylashuv belgilandi.',
+        'Местоположение установлено.',
+        'Location set.'
+      )
+    );
+  };
+
+  const handleCaptureGps = async (centerMap: boolean, openFallbackOnError = true) => {
+    setGpsBusy(true);
+    const result = await requestBrowserLocation();
+    setGpsBusy(false);
+    if (!result.ok) {
+      setGpsFailureReason(result.reason);
+      showMessage(getGpsErrorMessage(result.reason, locale));
+      if (openFallbackOnError) setGpsFallbackModalOpen(true);
       return null;
     }
+    const { fix } = result;
+    setGpsFailureReason(null);
     setUserLocation(fix.point);
     setGpsAccuracyM(fix.accuracyMeters);
     if (!routeOrigin) setRouteOrigin(fix.point);
     if (centerMap) {
+      const targetGoogleZoom =
+        fix.accuracyMeters <= 300 ? 15 : fix.accuracyMeters <= 2000 ? 13 : 11;
       setViewport((vp) => ({
         centerLat: fix.point.lat,
         centerLon: fix.point.lon,
-        zoom: Math.max(vp.zoom, googleZoomToCanvasZoom(15)),
+        zoom: Math.max(vp.zoom, googleZoomToCanvasZoom(targetGoogleZoom)),
       }));
     }
     return fix;
@@ -402,7 +442,7 @@ export const MapScreen: React.FC<{
         offlineMode={state.isEffectiveOffline}
         baseMapType={baseMapType}
         activeDetails={activeDetails}
-        exclusiveMapTap={measureMode || emergencyMode || (hydrantMode && !firePoint)}
+        exclusiveMapTap={measureMode || emergencyMode || manualLocationMode || (hydrantMode && !firePoint)}
         viewport={viewport}
         onViewportChange={setViewport}
         measurePoints={measurePoints}
@@ -429,7 +469,9 @@ export const MapScreen: React.FC<{
           }
         }}
         onMapTap={
-          measureMode
+          manualLocationMode
+            ? (pt) => applyManualLocation(pt, 14)
+            : measureMode
             ? (pt) => setMeasurePoints((prev) => [...prev, pt])
             : emergencyMode
             ? (pt) => setEmergencyPin(pt)
@@ -549,6 +591,21 @@ export const MapScreen: React.FC<{
 
         <button
           type="button"
+          onClick={() => setBaseMapType((prev) => (prev === 'satellite' ? 'standard' : 'satellite'))}
+          title={L10n.text(locale, baseMapType === 'satellite' ? 'baseMapStandard' : 'baseMapSatellite')}
+          aria-label={L10n.text(locale, baseMapType === 'satellite' ? 'baseMapStandard' : 'baseMapSatellite')}
+          data-testid="map_quick_basemap_toggle"
+          className={`w-10 h-10 rounded-xl flex items-center justify-center cursor-pointer transition-colors ${
+            baseMapType === 'satellite'
+              ? 'bg-[var(--primary-container)] text-[var(--on-primary-container)]'
+              : 'hover:bg-[var(--surface-elevated)] text-[var(--ink)]'
+          }`}
+        >
+          {baseMapType === 'satellite' ? <Globe className="w-4 h-4" /> : <Satellite className="w-4 h-4" />}
+        </button>
+
+        <button
+          type="button"
           onClick={() => {
             closeHydrantSearch();
             setEmergencyMode((v) => !v);
@@ -590,16 +647,17 @@ export const MapScreen: React.FC<{
 
         <button
           type="button"
+          disabled={gpsBusy}
           onClick={() => void handleToggleTracking()}
           title={L10n.text(locale, 'gps')}
           data-testid="map_gps_button"
-          className={`w-10 h-10 rounded-xl flex items-center justify-center cursor-pointer ${
+          className={`w-10 h-10 rounded-xl flex items-center justify-center cursor-pointer disabled:opacity-60 ${
             trackingLocation
               ? 'bg-[var(--primary)] text-[var(--on-primary)]'
               : 'hover:bg-[var(--surface-elevated)] text-[var(--ink)]'
           }`}
         >
-          <LocateFixed className="w-4 h-4" />
+          {gpsBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <LocateFixed className="w-4 h-4" />}
         </button>
 
         <button
@@ -792,6 +850,7 @@ export const MapScreen: React.FC<{
       {/* Modals */}
       <RegistryMarkerDetailSheet
         marker={selectedMarker}
+        object={selectedMarker ? getObjectById(selectedMarker.id) : null}
         locale={locale}
         isEmployee={state.isEmployee}
         canEdit={canAccountEditObjects(state.account)}
@@ -811,6 +870,7 @@ export const MapScreen: React.FC<{
           onNavigate({ name: 'passport', objectId: id });
         }}
         onEdit={(id) => onNavigate({ name: 'objectForm', objectId: id, atLocation: true })}
+        onNotify={showMessage}
       />
 
       {emergencyPin && (
@@ -1219,6 +1279,69 @@ export const MapScreen: React.FC<{
             <Crosshair className="w-4 h-4" />
             <span>{L10n.text(locale, 'downloadArea')}</span>
           </button>
+        </div>
+      </ModalSheet>
+
+      <ModalSheet
+        open={gpsFallbackModalOpen}
+        onClose={() => setGpsFallbackModalOpen(false)}
+        title={L10n.pick(locale, 'Joylashuvni aniqlash', 'Определение местоположения', 'Set your location')}
+        maxWidthClass="max-w-md"
+      >
+        <div className="space-y-3">
+          {gpsFailureReason && (
+            <p className="text-xs font-semibold text-[var(--ink-muted)] leading-relaxed">
+              {getGpsErrorMessage(gpsFailureReason, locale)}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={gpsBusy}
+              onClick={() => {
+                setGpsFallbackModalOpen(false);
+                void handleToggleTracking();
+              }}
+              className="flex-1 h-10 rounded-xl border border-[var(--outline)] text-xs font-bold text-[var(--ink)] cursor-pointer disabled:opacity-50"
+            >
+              {L10n.text(locale, 'retry')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setGpsFallbackModalOpen(false);
+                setManualLocationMode(true);
+                showMessage(
+                  L10n.pick(
+                    locale,
+                    'Xaritada aniq turgan joyingizni bosing.',
+                    'Нажмите на карте ваше точное местоположение.',
+                    'Tap your exact location on the map.'
+                  )
+                );
+              }}
+              className="flex-1 h-10 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-xs font-bold cursor-pointer"
+            >
+              {L10n.pick(locale, 'Xaritadan belgilash', 'Указать на карте', 'Pick on map')}
+            </button>
+          </div>
+          <div className="pt-1">
+            <p className="text-[11px] font-bold text-[var(--ink-muted)] mb-2">
+              {L10n.pick(locale, 'Yoki hududni tanlang:', 'Или выберите регион:', 'Or jump to a region:')}
+            </p>
+            <div className="grid grid-cols-2 gap-1.5 max-h-52 overflow-y-auto pr-1">
+              {regions.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => applyManualLocation({ lat: r.centerLat, lon: r.centerLon }, 11)}
+                  className="px-2.5 py-2 rounded-xl border border-[var(--outline)]/50 bg-[var(--surface-elevated)]/50 text-left text-xs font-semibold text-[var(--ink)] hover:border-[var(--primary)] cursor-pointer truncate"
+                >
+                  {localizedRegionName(r, locale)}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </ModalSheet>
     </div>

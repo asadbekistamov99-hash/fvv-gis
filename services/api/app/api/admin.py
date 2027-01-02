@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, func, select
 
 from app.api.gis import category_dict
@@ -16,7 +16,8 @@ from app.core.policy import EMPLOYEE_ROLES, can_access, effective_roles, require
 from app.core.security import hash_password, temporary_password
 from app.models import (AuditLog, AuthSession, CategorySchemaVersion, CitizenReport, DeviceRegistration,
     EmployeeVerification, InfrastructureCategory, MFAChallenge, InfrastructureObject, Notification, Organization,
-    RoleAssignment, User)
+    RoleAssignment, User, UserProfile)
+from app.schemas.auth import strong_password, valid_login, valid_uz_phone
 from app.services.registry import as_json, audit, now, visible_data
 
 router = APIRouter(tags=["Administration"])
@@ -193,6 +194,110 @@ def employees(db: Db, user: Actor):
         item["assignments_complete"] = len(visible) == len(assignments)
         items.append(item)
     return {"items": items, "total": len(items)}
+
+
+class CreateEmployeeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    login: str
+    password: str | None = Field(default=None, max_length=128)
+    full_name: str = Field(min_length=2, max_length=200)
+    phone: str | None = None
+    department: str = Field(default="", max_length=200)
+    role: str = "verified_employee"
+    region_id: str | None = None
+    district_id: str | None = None
+    organization_id: str | None = None
+    max_sensitivity: str = "internal"
+    categories: list[str] = Field(default_factory=list, max_length=100)
+    reference: str | None = Field(default=None, max_length=200)
+
+    _login = field_validator("login")(valid_login)
+    _phone = field_validator("phone")(valid_uz_phone)
+
+    @field_validator("password")
+    @classmethod
+    def check_optional_password(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return None
+        if len(value) < 8:
+            raise ValueError("Parol kamida 8 ta belgidan iborat bo‘lsin")
+        return strong_password(value)
+
+
+@router.post("/admin/users", status_code=201)
+def create_employee(body: CreateEmployeeRequest, db: Db, user: Actor):
+    """Creates a verified employee account with an administrator-assigned login and password."""
+    require_permission(user, "employees.verify", db)
+    check_assignment_scope(
+        db,
+        user,
+        role=body.role,
+        region_id=body.region_id,
+        district_id=body.district_id,
+        organization_id=body.organization_id,
+        max_sensitivity=body.max_sensitivity,
+        categories=body.categories,
+    )
+    if db.scalar(select(User.id).where(User.login == body.login)):
+        raise HTTPException(409, "Bu login band. Boshqasini tanlang")
+    generated_password: str | None = None
+    if body.password is None:
+        generated_password = temporary_password()
+        chosen = generated_password
+    else:
+        chosen = body.password
+    person = User(
+        login=body.login,
+        password_hash=hash_password(chosen),
+        full_name=body.full_name.strip(),
+        phone=body.phone,
+        role=body.role,
+        employee_status="verified",
+        region_id=body.region_id,
+        district_id=body.district_id,
+        organization_id=body.organization_id,
+        is_active=True,
+        is_synthetic=user.is_synthetic,
+    )
+    db.add(person)
+    db.flush()
+    db.add(UserProfile(user_id=person.id, department=body.department.strip() or None))
+    db.add(
+        RoleAssignment(
+            user_id=person.id,
+            role_id=body.role,
+            region_id=body.region_id,
+            district_id=body.district_id,
+            organization_id=body.organization_id,
+            max_sensitivity=body.max_sensitivity,
+            categories=body.categories,
+            granted_by=user.id,
+        )
+    )
+    audit(
+        db,
+        user,
+        "employee.create",
+        person.id,
+        {
+            "role": body.role,
+            "region_id": body.region_id,
+            "organization_id": body.organization_id,
+            "reference": body.reference,
+            "auto_password": generated_password is not None,
+        },
+    )
+    db.commit()
+    return {
+        "id": person.id,
+        "login": person.login,
+        "full_name": person.full_name,
+        "role": person.role,
+        "employee_status": person.employee_status,
+        "region_id": person.region_id,
+        "organization_id": person.organization_id,
+        "temporary_password": generated_password,
+    }
 
 
 @router.post("/admin/users/{user_id}/suspend")

@@ -31,11 +31,16 @@ export interface PublicFeature {
   id: string;
   geometry: unknown;
   properties: {
+    code?: string;
     name: string;
+    description?: string | null;
     category_id: string;
     region_id: string;
     district_id: string | null;
     operational_status: string;
+    accuracy_m?: number | null;
+    address?: string | null;
+    passport?: Record<string, unknown> | null;
     updated_at: string;
     is_synthetic: boolean;
   };
@@ -74,13 +79,13 @@ export function toObject(data: ServerObject): InfrastructureObjectEntity {
   };
 }
 
-/** The public projection carries no code, passport or source record id. */
+/** The public projection omits author, internal sensitivity, lifecycle, and inspection records. */
 export function toPublicObject({ id, geometry, properties }: PublicFeature): InfrastructureObjectEntity {
   return {
     id,
-    code: '',
+    code: properties.code ?? '',
     name: properties.name,
-    description: '',
+    description: properties.description ?? '',
     categoryId: properties.category_id,
     regionId: properties.region_id,
     districtId: properties.district_id,
@@ -89,8 +94,9 @@ export function toPublicObject({ id, geometry, properties }: PublicFeature): Inf
     lifecycle: 'published',
     sensitivity: 'public',
     version: 1,
-    passportJson: '{}',
-    accuracyM: null,
+    passportJson: JSON.stringify(properties.passport ?? {}),
+    accuracyM: properties.accuracy_m ?? null,
+    address: properties.address ?? '',
     updatedAt: toIsoSeconds(properties.updated_at),
     isSynthetic: properties.is_synthetic,
   };

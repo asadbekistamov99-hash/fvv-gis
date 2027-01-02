@@ -8,10 +8,6 @@ import { App } from './App';
 import { registerMapProtocol } from './core/offlineTiles';
 
 registerMapProtocol();
-// Keeps the application itself available without a network.
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js').catch(() => undefined);
-}
 
 if (typeof window !== 'undefined') {
   (window as unknown as { gm_authFailure?: () => void }).gm_authFailure = () => {

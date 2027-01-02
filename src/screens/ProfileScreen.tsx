@@ -9,14 +9,21 @@ import {
   Moon,
   RefreshCw,
   Route,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import { APP_LOCALES, L10n } from '../core/localization';
-import { userSession } from '../core/authSession';
+import { adminSession, userSession } from '../core/authSession';
 import { useApp } from '../context/AppContext';
-import { AppRoute, accountHandle, canAccountManageReports } from '../types/gis';
+import {
+  AppRoute,
+  accountHandle,
+  canAccountManageReports,
+  isAccountEmployee,
+} from '../types/gis';
 import { BrandLogo } from '../components/BrandLogo';
 import { ChangePasswordForm } from '../components/ChangePasswordForm';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 import {
   ConfirmDialog,
   DataRowView,
@@ -25,12 +32,23 @@ import {
   StatusPill,
 } from '../components/CommonComponents';
 
-export const ProfileScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> = ({
-  onNavigate,
-}) => {
-  const { state, setLocale, setDarkTheme, updateProfileName, logout, deleteAccount, showMessage } =
-    useApp();
+export const ProfileScreen: React.FC<{
+  onNavigate: (route: AppRoute) => void;
+  onOpenAdminLogin?: () => void;
+}> = ({ onNavigate, onOpenAdminLogin }) => {
+  const {
+    state,
+    adminUnlocked,
+    setLocale,
+    setDarkTheme,
+    updateProfileName,
+    logout,
+    lockAdminPanel,
+    deleteAccount,
+    showMessage,
+  } = useApp();
   const locale = state.locale;
+  const adminAccount = adminUnlocked ? adminSession.getAccount() : null;
 
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [nameInput, setNameInput] = useState(state.account?.fullName ?? '');
@@ -80,6 +98,33 @@ export const ProfileScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> 
                   <StatusPill value={state.account.employeeStatus} locale={locale} />
                 </div>
               )}
+            </div>
+          </div>
+        ) : adminAccount ? (
+          <div className="space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <BrandLogo size="md" />
+                <div className="min-w-0">
+                  <h3 className="font-display text-lg font-extrabold text-[var(--ink)] truncate">
+                    {adminAccount.fullName}
+                  </h3>
+                  <p className="text-xs font-mono text-[var(--ink-muted)] truncate">
+                    {accountHandle(adminAccount)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={lockAdminPanel}
+                className="min-h-[40px] px-3 rounded-xl border border-[var(--outline)] text-xs font-bold text-[var(--ink)] inline-flex items-center gap-1.5 hover:bg-[var(--surface-elevated)] cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                <LogOut className="w-4 h-4 shrink-0" />
+                <span>{L10n.text(locale, 'logout')}</span>
+              </button>
+            </div>
+            <div className="divide-y divide-[var(--outline)]/35">
+              <DataRowView label="Role" value={adminAccount.role} />
             </div>
           </div>
         ) : (
@@ -157,6 +202,18 @@ export const ProfileScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> 
 
       {/* Operational Tools Links */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {(isAccountEmployee(state.account) || adminUnlocked) && onOpenAdminLogin && (
+          <button
+            type="button"
+            onClick={onOpenAdminLogin}
+            data-testid="profile_admin_panel_button"
+            className="min-h-[44px] h-12 px-4 rounded-2xl bg-[var(--primary-container)]/40 border border-[var(--primary)]/50 text-sm font-bold text-[var(--ink)] flex items-center justify-center gap-2 hover:bg-[var(--primary-container)]/70 cursor-pointer whitespace-nowrap"
+          >
+            <ShieldCheck className="w-4 h-4 text-[var(--primary)] shrink-0" />
+            <span>{L10n.text(locale, 'adminPanelButton')}</span>
+          </button>
+        )}
+
         {canAccountManageReports(state.account) && (
           <button
             type="button"
@@ -187,6 +244,8 @@ export const ProfileScreen: React.FC<{ onNavigate: (route: AppRoute) => void }> 
           <span>{L10n.text(locale, 'queue')}</span>
         </button>
       </div>
+
+      <PWAInstallButton locale={locale} />
 
       {/* Account Actions */}
       {state.account && (

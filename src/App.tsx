@@ -11,6 +11,7 @@ import {
   PlusSquare,
   RefreshCw,
   Send,
+  ShieldCheck,
   User,
 } from 'lucide-react';
 import { stripAdminRoutes } from './core/adminRoutes';
@@ -21,6 +22,7 @@ import { AppRoute, canAccountEditObjects } from './types/gis';
 import { AdminLoginModal } from './components/AdminLoginModal';
 import { BrandLogo } from './components/BrandLogo';
 import { ErrorPanel } from './components/CommonComponents';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { AdminScreen } from './screens/AdminScreen';
 import { AuthScreen } from './screens/AuthScreen';
 import { HomeScreen } from './screens/HomeScreen';
@@ -63,6 +65,8 @@ export const App: React.FC = () => {
   const [history, setHistory] = useState<AppRoute[]>([{ name: 'home' }]);
   const currentRoute = history[history.length - 1] ?? { name: 'home' };
   const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [adminModalPrefill, setAdminModalPrefill] = useState('');
+  const [adminPanelVisible, setAdminPanelVisible] = useState(false);
 
   useEffect(() => {
     const onQuotaExceeded = () => setGmpQuotaExceeded(true);
@@ -70,13 +74,15 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
   }, []);
 
-  // Global Ctrl+Shift+S shortcut: always requires password modal when Admin Panel is locked
+  // Global Ctrl+Shift+S shortcut: opens Admin Panel directly if unlocked, otherwise prompts login modal
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.code === 'KeyS' || e.key.toLowerCase() === 's')) {
         e.preventDefault();
         e.stopPropagation();
-        if (!adminUnlocked) {
+        if (adminUnlocked) {
+          setAdminPanelVisible(true);
+        } else {
           setAdminModalOpen(true);
         }
       }
@@ -85,8 +91,18 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [adminUnlocked]);
 
+  const handleOpenAdmin = (prefill = '') => {
+    if (adminUnlocked) {
+      setAdminPanelVisible(true);
+      return;
+    }
+    setAdminModalPrefill(prefill);
+    setAdminModalOpen(true);
+  };
+
   const handleCloseAdmin = () => {
     setAdminModalOpen(false);
+    setAdminPanelVisible(false);
     lockAdminPanel();
     setHistory((prev) => stripAdminRoutes(prev));
   };
@@ -123,14 +139,18 @@ export const App: React.FC = () => {
         setAdminModalOpen(false);
         return true;
       }
-      if (adminUnlocked || (history.length === 1 && history[0].name === 'home')) return false;
+      if (adminUnlocked && adminPanelVisible) {
+        setAdminPanelVisible(false);
+        return true;
+      }
+      if (history.length === 1 && history[0].name === 'home') return false;
       goBack();
       return true;
     };
     return () => {
       delete window.fvvHandleBack;
     };
-  }, [adminModalOpen, adminUnlocked, history]);
+  }, [adminModalOpen, adminUnlocked, adminPanelVisible, history]);
 
   const navItems: NavTabItem[] = useMemo(() => {
     if (state.isEmployee) {
@@ -209,6 +229,7 @@ export const App: React.FC = () => {
               setHistory((prev) => (prev[prev.length - 1]?.name === 'auth' ? [next] : prev))
             }
             onOpenPublicMap={() => setHistory([{ name: 'map' }])}
+            onOpenAdminLogin={(prefill) => handleOpenAdmin(prefill ?? '')}
           />
         );
       case 'registry':
@@ -246,7 +267,12 @@ export const App: React.FC = () => {
       case 'notifications':
         return <NotificationsScreen onNavigate={navigateTo} />;
       case 'profile':
-        return <ProfileScreen onNavigate={navigateTo} />;
+        return (
+          <ProfileScreen
+            onNavigate={navigateTo}
+            onOpenAdminLogin={() => handleOpenAdmin('')}
+          />
+        );
       case 'admin':
       default:
         return <HomeScreen onNavigate={navigateTo} />;
@@ -290,6 +316,17 @@ export const App: React.FC = () => {
         </button>
 
         <div className="flex items-center gap-1.5">
+          {adminUnlocked && (
+            <button
+              type="button"
+              onClick={() => setAdminPanelVisible(true)}
+              data-testid="topbar_admin_panel_button"
+              className="min-h-[38px] px-2.5 sm:px-3 rounded-xl bg-[var(--primary-container)]/65 border border-[var(--primary)]/50 text-[var(--on-primary-container)] text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[var(--primary-container)] cursor-pointer whitespace-nowrap"
+            >
+              <ShieldCheck className="w-4 h-4 text-[var(--primary)] shrink-0" />
+              <span className="hidden sm:inline">{L10n.text(locale, 'adminPanelButton')}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => navigateTo({ name: 'sync' })}
@@ -429,17 +466,24 @@ export const App: React.FC = () => {
           </button>
         </div>
       )}
+      <OfflineIndicator locale={locale} />
       <AdminLoginModal
         open={adminModalOpen}
-        onClose={() => setAdminModalOpen(false)}
+        initialLogin={adminModalPrefill}
+        onClose={() => {
+          setAdminModalOpen(false);
+          setAdminModalPrefill('');
+        }}
         onSuccess={() => {
           setAdminModalOpen(false);
+          setAdminModalPrefill('');
+          setAdminPanelVisible(true);
         }}
       />
     </div>
   );
 
-  const activeShell = adminUnlocked ? (
+  const activeShell = adminUnlocked && adminPanelVisible ? (
     <>
       <AdminScreen onCloseAdmin={handleCloseAdmin} />
       {state.message && (
@@ -458,6 +502,7 @@ export const App: React.FC = () => {
           </button>
         </div>
       )}
+      <OfflineIndicator locale={locale} />
     </>
   ) : (
     appShell

@@ -102,7 +102,7 @@ export const GisMapViewport: React.FC<GisMapViewportProps> = ({
     if (!offlineMode) {
       setMapLoadFailed(false);
     }
-  }, [offlineMode, baseMapType]);
+  }, [offlineMode, baseMapType, darkTheme]);
 
   // The satellite pictures may not be stored on a device, so offline the drawn map is shown instead.
   const shownBaseMap = offlineMode && baseMapType === 'satellite' ? 'standard' : baseMapType;

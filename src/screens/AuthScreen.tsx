@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Map as MapIcon, ShieldCheck, UserRound } from 'lucide-react';
+import { Lock, Map as MapIcon, ShieldCheck } from 'lucide-react';
 import { callApi } from '../core/apiClient';
 import { userSession } from '../core/authSession';
 import { L10n, apiErrorText } from '../core/localization';
@@ -7,9 +7,9 @@ import { useApp } from '../context/AppContext';
 import { AppRoute, UserAccountEntity, isAccountAdmin, isAccountEmployee } from '../types/gis';
 import { BrandLogo } from '../components/BrandLogo';
 import { SectionCard } from '../components/CommonComponents';
-import { EmployeeApplicationForm } from '../components/EmployeeApplicationForm';
 import { GoogleSignIn } from '../components/GoogleSignIn';
 import { PasswordSignIn } from '../components/PasswordSignIn';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 
 /** Accounts that only a development server has (`seed-demo`), so the password is no secret. */
 const TEST_PASSWORD = 'Demo2026x';
@@ -22,35 +22,44 @@ interface PublicConfig {
   synthetic_accounts_enabled: boolean;
   live_intake_enabled: boolean;
   google_client_id: string | null;
+  bootstrap_required?: boolean;
 }
 
 export const AuthScreen: React.FC<{
   onAuthenticated: (nextRoute: AppRoute) => void;
   onOpenPublicMap: () => void;
-}> = ({ onAuthenticated, onOpenPublicMap }) => {
-  const { state, regions, completeSignIn } = useApp();
+  onOpenAdminLogin: (prefillLogin?: string) => void;
+}> = ({ onAuthenticated, onOpenPublicMap, onOpenAdminLogin }) => {
+  const { state, completeSignIn } = useApp();
   const locale = state.locale;
 
-  const [mode, setMode] = useState<'citizen' | 'employee'>('citizen');
-  const [applying, setApplying] = useState(false);
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const [configAttempt, setConfigAttempt] = useState(0);
-  const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    callApi<PublicConfig>('/public/config')
-      .then((loaded) => {
-        if (!active) return;
-        setConfig(loaded);
-        setError(null);
-      })
-      .catch((err: unknown) => {
-        if (active) setError(apiErrorText(locale, err));
-      });
+    let retryTimer: number | undefined;
+    const loadConfig = (attempt: number) => {
+      callApi<PublicConfig>('/public/config')
+        .then((loaded) => {
+          if (!active) return;
+          setConfig(loaded);
+          setError(null);
+        })
+        .catch((err: unknown) => {
+          if (!active) return;
+          setError(apiErrorText(locale, err));
+          if (attempt < 2) {
+            retryTimer = window.setTimeout(() => loadConfig(attempt + 1), 1500);
+          }
+        });
+    };
+    loadConfig(0);
     return () => {
       active = false;
+      if (retryTimer) window.clearTimeout(retryTimer);
     };
   }, [configAttempt, locale]);
 
@@ -61,7 +70,6 @@ export const AuthScreen: React.FC<{
 
   const handleSignedIn = async (account: UserAccountEntity) => {
     if (isAccountAdmin(account)) {
-      // The panel has opened by itself; this is what stays behind it.
       onAuthenticated({ name: 'home' });
       return;
     }
@@ -69,159 +77,128 @@ export const AuthScreen: React.FC<{
     onAuthenticated(isAccountEmployee(account) ? { name: 'registry' } : { name: 'home' });
   };
 
-  const signInCitizen = async (request: () => Promise<UserAccountEntity>) => {
-    setBusy(true);
+  const handleGoogleCredential = async (credential: string) => {
+    setGoogleBusy(true);
     setError(null);
     try {
-      await handleSignedIn(await request());
+      await handleSignedIn(await userSession.signInWithGoogle(credential));
     } catch (err) {
       setError(apiErrorText(locale, err));
     } finally {
-      setBusy(false);
+      setGoogleBusy(false);
     }
   };
 
-  const signInTestCitizen = async () => {
-    const result = await userSession.signInWithPassword('fuqaro', TEST_PASSWORD);
-    if (result.kind !== 'signedIn') throw new Error('The test citizen has no authenticator');
-    return result.account;
-  };
-
-  const tab = (id: 'citizen' | 'employee', label: string, Icon: typeof UserRound) => (
-    <button
-      type="button"
-      onClick={() => {
-        setMode(id);
-        setApplying(false);
-      }}
-      aria-pressed={mode === id}
-      data-testid={`auth_mode_${id}`}
-      className={`flex-1 py-2.5 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-        mode === id
-          ? 'bg-[var(--primary)] text-[var(--on-primary)]'
-          : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-      }`}
-    >
-      <Icon className="w-4 h-4" />
-      <span>{label}</span>
-    </button>
-  );
-
   return (
-    <div className="max-w-md mx-auto p-4 sm:p-6 space-y-4">
-      <div className="flex flex-col items-center text-center gap-2 pt-1">
-        <BrandLogo size="xl" />
-        <div>
-          <h1 className="font-display text-xl font-extrabold text-[var(--ink)]">FVV GIS</h1>
-          <p className="text-xs text-[var(--ink-muted)]">{L10n.text(locale, 'publicMap')}</p>
+    <div className="max-w-md mx-auto w-full p-3.5 sm:p-5 space-y-3">
+      <div className="flex items-center justify-center gap-3 pt-0.5">
+        <BrandLogo size="lg" />
+        <div className="text-left">
+          <h1 className="font-display text-lg font-extrabold text-[var(--ink)] leading-tight">
+            FVV GIS
+          </h1>
+          <p className="text-xs text-[var(--ink-muted)] inline-flex items-center gap-1">
+            <ShieldCheck className="w-3.5 h-3.5 text-[var(--primary)] shrink-0" />
+            <span>{L10n.text(locale, 'employeeSignInTab')}</span>
+          </p>
         </div>
       </div>
 
-      <div className="flex rounded-2xl bg-[var(--surface)] border border-[var(--outline)]/50 p-1">
-        {tab('citizen', L10n.text(locale, 'citizen'), UserRound)}
-        {tab('employee', L10n.text(locale, 'employeeTab'), ShieldCheck)}
-      </div>
-
-      {mode === 'citizen' ? (
-        <SectionCard>
-          <div className="space-y-4">
-            <p className="text-sm text-center text-[var(--ink-muted)]">
-              {L10n.text(locale, 'citizenSignInHint')}
-            </p>
-            {config?.google_client_id && (
-              <GoogleSignIn
-                locale={locale}
-                clientId={config.google_client_id}
-                busy={busy}
-                onCredential={(credential) =>
-                  void signInCitizen(() => userSession.signInWithGoogle(credential))
-                }
-              />
-            )}
-            {config && !config.google_client_id && (
-              <p
-                data-testid="auth_google_missing"
-                className="text-xs font-semibold text-center text-[var(--ink)]"
-              >
-                {L10n.text(locale, 'googleNotConfiguredMsg')}
-              </p>
-            )}
-            {acceptsTestAccounts && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void signInCitizen(signInTestCitizen)}
-                data-testid="demo_login_fuqaro"
-                className="w-full h-11 rounded-xl border border-[var(--outline)]/50 bg-[var(--surface-elevated)]/60 text-xs font-bold text-[var(--ink)] cursor-pointer disabled:opacity-50"
-              >
-                Demo fuqaro
-              </button>
-            )}
-            {error && (
-              <div className="text-center space-y-2">
-                <p data-testid="auth_error" className="text-xs font-semibold text-[var(--error)]">
-                  {error}
-                </p>
-                {!config && (
-                  <button
-                    type="button"
-                    onClick={() => setConfigAttempt((n) => n + 1)}
-                    className="px-4 h-10 rounded-xl border border-[var(--outline)] text-xs font-bold text-[var(--ink)] cursor-pointer"
-                  >
-                    {L10n.text(locale, 'retry')}
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        </SectionCard>
-      ) : applying ? (
-        <SectionCard title={L10n.text(locale, 'employee')}>
-          <EmployeeApplicationForm
-            locale={locale}
-            regions={regions}
-            isSynthetic={acceptsTestAccounts}
-            onCancel={() => setApplying(false)}
-            onSignedIn={handleSignedIn}
-          />
-        </SectionCard>
-      ) : (
-        <SectionCard>
-          <div className="space-y-4">
-            <PasswordSignIn
-              locale={locale}
-              session={userSession}
-              onSignedIn={handleSignedIn}
-              testAccounts={acceptsTestAccounts ? TEST_EMPLOYEES : []}
-            />
-            <div className="text-center space-y-1.5 pt-1 border-t border-[var(--outline)]/35">
-              <p className="text-xs text-[var(--ink-muted)] pt-2">
-                {L10n.text(locale, 'forgotPasswordHint')}
+      <SectionCard>
+        <div className="space-y-3">
+          <p className="text-xs text-center text-[var(--ink-muted)]">
+            {L10n.text(locale, 'employeeSignInAssignedHint')}
+          </p>
+          {!config && error && (
+            <div className="rounded-xl bg-[var(--error-container)]/60 border border-[var(--error)]/30 px-3 py-2 text-center space-y-1.5">
+              <p data-testid="auth_backend_notice" className="text-xs font-semibold text-[var(--on-error-container)]">
+                {error}
               </p>
               <button
                 type="button"
-                onClick={() => setApplying(true)}
-                data-testid="auth_apply_button"
-                className="py-1.5 text-xs font-bold text-[var(--primary)] cursor-pointer hover:underline"
+                onClick={() => setConfigAttempt((n) => n + 1)}
+                className="text-xs font-bold text-[var(--primary)] underline cursor-pointer"
               >
-                {L10n.text(locale, 'employeeApplyPrompt')}
+                {L10n.text(locale, 'retry')}
               </button>
             </div>
+          )}
+
+          <PasswordSignIn
+            locale={locale}
+            session={userSession}
+            audience="employee"
+            onSignedIn={handleSignedIn}
+            onAdminRedirect={(typedLogin) => onOpenAdminLogin(typedLogin)}
+            testAccounts={acceptsTestAccounts ? TEST_EMPLOYEES : []}
+          />
+
+          <div className="flex items-center gap-3 pt-1">
+            <div className="h-px flex-1 bg-[var(--outline)]/40" />
+            <span className="text-[11px] font-semibold text-[var(--ink-muted)] uppercase">
+              {L10n.text(locale, 'orDivider')}
+            </span>
+            <div className="h-px flex-1 bg-[var(--outline)]/40" />
           </div>
-        </SectionCard>
-      )}
 
-      <button
-        type="button"
-        onClick={onOpenPublicMap}
-        data-testid="auth_public_map_button"
-        className="w-full h-12 rounded-xl border border-[var(--outline)] bg-[var(--surface)] text-sm font-bold text-[var(--ink)] flex items-center justify-center gap-2 hover:bg-[var(--surface-elevated)] cursor-pointer"
-      >
-        <MapIcon className="w-4 h-4 text-[var(--primary)]" />
-        <span>{L10n.text(locale, 'publicMap')}</span>
-      </button>
+          {config?.google_client_id && (
+            <GoogleSignIn
+              locale={locale}
+              clientId={config.google_client_id}
+              busy={googleBusy}
+              onCredential={(credential) => void handleGoogleCredential(credential)}
+            />
+          )}
+          {config && !config.google_client_id && (
+            <p
+              data-testid="auth_google_missing"
+              className="text-xs font-semibold text-center text-[var(--ink-muted)]"
+            >
+              {L10n.text(locale, 'googleNotConfiguredMsg')}
+            </p>
+          )}
+          {config && error && (
+            <p data-testid="auth_error" className="text-xs font-semibold text-center text-[var(--error)]">
+              {error}
+            </p>
+          )}
 
-      <p className="text-center text-xs text-[var(--ink-muted)]">
+          <div className="text-center space-y-0.5 pt-2 border-t border-[var(--outline)]/35">
+            <p className="text-[11px] font-medium text-[var(--ink-muted)]">
+              {L10n.text(locale, 'employeeAssignedOnlyHint')}
+            </p>
+            <p className="text-[11px] text-[var(--ink-muted)]">
+              {L10n.text(locale, 'forgotPasswordHint')}
+            </p>
+          </div>
+        </div>
+      </SectionCard>
+
+      <div className="grid grid-cols-2 gap-2.5">
+        <button
+          type="button"
+          onClick={onOpenPublicMap}
+          data-testid="auth_public_map_button"
+          className="min-h-[44px] h-11 rounded-xl border border-[var(--outline)] bg-[var(--surface)] px-3 text-xs sm:text-sm font-bold text-[var(--ink)] flex items-center justify-center gap-1.5 hover:bg-[var(--surface-elevated)] cursor-pointer whitespace-nowrap"
+        >
+          <MapIcon className="w-4 h-4 text-[var(--primary)] shrink-0" />
+          <span>{L10n.text(locale, 'publicMap')}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onOpenAdminLogin()}
+          data-testid="auth_admin_button"
+          className="min-h-[44px] h-11 rounded-xl border border-[var(--primary)]/50 bg-[var(--surface)] px-3 text-xs sm:text-sm font-bold text-[var(--ink)] flex items-center justify-center gap-1.5 hover:bg-[var(--surface-elevated)] cursor-pointer whitespace-nowrap"
+        >
+          <Lock className="w-4 h-4 text-[var(--primary)] shrink-0" />
+          <span>{L10n.text(locale, 'adminPanelButton')}</span>
+        </button>
+      </div>
+
+      <PWAInstallButton locale={locale} />
+
+      <p className="text-center text-[11px] text-[var(--ink-muted)]">
         {L10n.text(locale, 'independent')}
       </p>
     </div>

@@ -4,7 +4,6 @@ import {
   AdvancedMarker,
   ColorScheme,
   Map as GoogleMap,
-  MapCameraChangedEvent,
   MapMouseEvent,
   Polygon,
   Polyline,
@@ -277,6 +276,7 @@ export const UzbekistanGoogleMapView: React.FC<UzbekistanGoogleMapViewProps> = (
           if (geom.type !== 'Polygon') return [];
           return {
             id: `${m.id}-${part}`,
+            marker: m,
             color: statusMapHex(m.operationalStatus),
             paths: geom.rings
               .filter((r) => r.length >= 3)
@@ -294,6 +294,7 @@ export const UzbekistanGoogleMapView: React.FC<UzbekistanGoogleMapViewProps> = (
           if (geom.type !== 'LineString') return [];
           return {
             id: `${m.id}-${part}`,
+            marker: m,
             color: statusMapHex(m.operationalStatus),
             path: geom.points.map((p) => ({ lat: p.lat, lng: p.lon })),
           };
@@ -301,15 +302,18 @@ export const UzbekistanGoogleMapView: React.FC<UzbekistanGoogleMapViewProps> = (
     [markers]
   );
 
-  const handleCameraChanged = (ev: MapCameraChangedEvent) => {
+  const handleCameraIdle = () => {
+    if (!map) return;
     if (programmaticMoveRef.current) {
       programmaticMoveRef.current = false;
       return;
     }
-    const { center, zoom } = ev.detail;
+    const center = map.getCenter();
+    const zoom = map.getZoom();
+    if (!center || zoom == null) return;
     onViewportChange({
-      centerLat: center.lat,
-      centerLon: center.lng,
+      centerLat: center.lat(),
+      centerLon: center.lng(),
       zoom: googleZoomToCanvasZoom(zoom),
     });
   };
@@ -359,7 +363,7 @@ export const UzbekistanGoogleMapView: React.FC<UzbekistanGoogleMapViewProps> = (
             onUserGestureStoppedTracking();
           }
         }}
-        onCameraChanged={handleCameraChanged}
+        onIdle={handleCameraIdle}
         onClick={handleMapClick}
         onContextmenu={handleMapContextMenu}
         style={{ width: '100%', height: '100%' }}
@@ -417,7 +421,14 @@ export const UzbekistanGoogleMapView: React.FC<UzbekistanGoogleMapViewProps> = (
             strokeWeight={2}
             fillColor={pg.color}
             fillOpacity={0.22}
-            clickable={false}
+            clickable={true}
+            onClick={(ev) => {
+              if (exclusiveMapTap && onMapTap && ev.latLng) {
+                onMapTap({ lat: ev.latLng.lat(), lon: ev.latLng.lng() });
+              } else {
+                onMarkerTap(pg.marker);
+              }
+            }}
           />
         ))}
 
@@ -430,7 +441,14 @@ export const UzbekistanGoogleMapView: React.FC<UzbekistanGoogleMapViewProps> = (
             strokeOpacity={0.92}
             strokeWeight={3.5}
             geodesic={true}
-            clickable={false}
+            clickable={true}
+            onClick={(ev) => {
+              if (exclusiveMapTap && onMapTap && ev.latLng) {
+                onMapTap({ lat: ev.latLng.lat(), lon: ev.latLng.lng() });
+              } else {
+                onMarkerTap(ln.marker);
+              }
+            }}
           />
         ))}
 

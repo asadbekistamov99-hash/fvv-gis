@@ -788,6 +788,46 @@ const STRINGS: Record<string, Record<AppLocale, string>> = {
     ru: 'Отклонить',
     en: 'Reject',
   },
+  employeeSignInAssignedHint: {
+    uz: 'Xodimlar administrator tomonidan tayinlangan login va parol bilan kiradi.',
+    ru: 'Сотрудники входят по логину и паролю, назначенным администратором.',
+    en: 'Employees sign in with the login and password assigned by an administrator.',
+  },
+  adminCreateEmployee: {
+    uz: 'Yangi xodim qo‘shish',
+    ru: 'Добавить сотрудника',
+    en: 'Add employee',
+  },
+  adminCreateEmployeeSubtitle: {
+    uz: 'Login va parol tayinlang. Parol bo‘sh qoldirilsa, tizim bir martalik parol yaratadi.',
+    ru: 'Назначьте логин и пароль. Если оставить пароль пустым, система создаст одноразовый пароль.',
+    en: 'Assign a login and password. Leave password blank to generate a one-time password.',
+  },
+  adminOptionalPassword: {
+    uz: 'Parol (ixtiyoriy — bo‘sh qolsa avtomatik yaratiladi)',
+    ru: 'Пароль (необязательно — если пусто, создастся автоматически)',
+    en: 'Password (optional — auto-generated if blank)',
+  },
+  adminEmployeeCreatedMsg: {
+    uz: 'Xodim yaratildi va login-parol tayinlandi.',
+    ru: 'Сотрудник создан, логин и пароль назначены.',
+    en: 'Employee created with assigned login and password.',
+  },
+  adminAnyRegion: {
+    uz: 'Barcha hududlar',
+    ru: 'Все регионы',
+    en: 'All regions',
+  },
+  adminNoOrganization: {
+    uz: 'Tanlanmagan',
+    ru: 'Не выбрана',
+    en: 'Not selected',
+  },
+  adminRoleLabel: {
+    uz: 'Rol',
+    ru: 'Роль',
+    en: 'Role',
+  },
   adminLockPanel: {
     uz: 'Panelni yopish',
     ru: 'Закрыть панель',
@@ -1024,6 +1064,11 @@ const STRINGS: Record<string, Record<AppLocale, string>> = {
     ru: 'Нет связи с сервером. Проверьте интернет и попробуйте снова.',
     en: 'Cannot reach the server. Check your connection and try again.',
   },
+  backendNotConnectedMsg: {
+    uz: 'Server qayta ulanmoqda. Sahifani yangilab (F5), qayta urinib ko‘ring.',
+    ru: 'Сервер переподключается. Обновите страницу (F5) и попробуйте снова.',
+    en: 'The server is reconnecting. Refresh the page (F5) and try again.',
+  },
   requestFailedMsg: {
     uz: 'So‘rov bajarilmadi. Keyinroq qayta urinib ko‘ring.',
     ru: 'Запрос не выполнен. Повторите попытку позже.',
@@ -1067,7 +1112,6 @@ const STRINGS: Record<string, Record<AppLocale, string>> = {
   trafficSlow: { uz: 'Sekin', ru: 'Медленно', en: 'Slow' },
   dashboard: { uz: 'Boshqaruv paneli', ru: 'Дашборд', en: 'Dashboard' },
   failed: { uz: 'Xatolik', ru: 'Ошибка', en: 'Failed' },
-  pending: { uz: 'Kutilmoqda', ru: 'В ожидании', en: 'Pending' },
   settled: { uz: 'Bajarilgan', ru: 'Выполнено', en: 'Settled' },
   googleDemoSignIn: {
     uz: 'Google orqali kirish',
@@ -1183,6 +1227,73 @@ const STRINGS: Record<string, Record<AppLocale, string>> = {
   trackingCode: { uz: 'Murojaat raqami', ru: 'Номер обращения', en: 'Tracking code' },
   assignedTo: { uz: 'Biriktirilgan xodim', ru: 'Ответственный', en: 'Assigned employee' },
   storageMode: { uz: 'Saqlash tizimi', ru: 'Хранилище', en: 'Storage engine' },
+  adminPanelButton: { uz: 'Admin panel', ru: 'Админ-панель', en: 'Admin panel' },
+  openAdminPanelNow: {
+    uz: 'Admin panelini ochish',
+    ru: 'Открыть админ-панель',
+    en: 'Open Admin panel',
+  },
+  adminUseDedicatedLoginMsg: {
+    uz: 'Administrator hisobi uchun «Admin panel» tugmasidan foydalaning.',
+    ru: 'Для входа администратора используйте кнопку «Админ-панель».',
+    en: 'Use the «Admin panel» button to sign in as an administrator.',
+  },
+  registrationClosedMsg: {
+    uz: 'Xodim hisoblari faqat administrator tomonidan yaratiladi.',
+    ru: 'Учётные записи сотрудников создаёт только администратор.',
+    en: 'Employee accounts are created by an administrator only.',
+  },
+  employeeAssignedOnlyHint: {
+    uz: 'Login va parolni faqat administrator beradi.',
+    ru: 'Логин и пароль выдаёт только администратор.',
+    en: 'Logins and passwords are issued by an administrator only.',
+  },
+  pwaInstall: {
+    uz: 'Ilovani o‘rnatish',
+    ru: 'Установить приложение',
+    en: 'Install app',
+  },
+  pwaInstallTitle: {
+    uz: 'Telefonga yoki kompyuterga o‘rnatish',
+    ru: 'Установка на телефон или компьютер',
+    en: 'Install on phone or desktop',
+  },
+  pwaIOSGuideTitle: {
+    uz: 'iPhone / iPad da o‘rnatish',
+    ru: 'Установка на iPhone / iPad',
+    en: 'Install on iPhone / iPad',
+  },
+  pwaIOSGuideStep1: {
+    uz: 'Safari pastki panelidagi «Ulashish» (Share) tugmasini bosing.',
+    ru: 'Нажмите кнопку «Поделиться» (Share) в нижней панели Safari.',
+    en: 'Tap the Share button in the Safari toolbar.',
+  },
+  pwaIOSGuideStep2: {
+    uz: '«Asosiy ekranga qo‘shish» (Add to Home Screen) bandini tanlang.',
+    ru: 'Выберите «На экран «Домой»» (Add to Home Screen).',
+    en: 'Choose «Add to Home Screen».',
+  },
+  pwaOfflineNotice: {
+    uz: 'Internet aloqasi yo‘q — saqlangan ma’lumotlar bilan ishlayapsiz.',
+    ru: 'Нет интернета — вы работаете с сохранёнными данными.',
+    en: 'You are offline — showing saved data.',
+  },
+  orDivider: { uz: 'yoki', ru: 'или', en: 'or' },
+  googleEmailOptional: {
+    uz: 'Google email (ixtiyoriy — Google orqali kirish uchun)',
+    ru: 'Google email (необязательно — для входа через Google)',
+    en: 'Google email (optional — for Google sign-in)',
+  },
+  emailAlreadyExistsMsg: {
+    uz: 'Bu email boshqa xodim hisobiga allaqachon biriktirilgan.',
+    ru: 'Этот email уже привязан к другой учётной записи.',
+    en: 'This email is already assigned to another account.',
+  },
+  googleAccountConflictMsg: {
+    uz: 'Bu email boshqa Google hisobiga bog‘langan.',
+    ru: 'Этот email уже привязан к другому аккаунту Google.',
+    en: 'This email is already linked to a different Google account.',
+  },
 };
 
 export const L10n = {
@@ -1201,6 +1312,12 @@ export const L10n = {
 /** Text for a failed API call: the server's own explanation where it gave one. */
 export function apiErrorText(locale: AppLocale, err: unknown): string {
   if (!(err instanceof ApiError)) return L10n.text(locale, 'requestFailedMsg');
+  if (err.code === 'BACKEND_NOT_CONNECTED') return L10n.text(locale, 'backendNotConnectedMsg');
+  if (err.code === 'ADMIN_USE_DEDICATED_LOGIN') return L10n.text(locale, 'adminUseDedicatedLoginMsg');
+  if (err.code === 'ADMIN_ROLE_REQUIRED') return L10n.text(locale, 'adminRoleRequiredMsg');
+  if (err.code === 'REGISTRATION_CLOSED') return L10n.text(locale, 'registrationClosedMsg');
+  if (err.code === 'EMAIL_EXISTS') return L10n.text(locale, 'emailAlreadyExistsMsg');
+  if (err.code === 'GOOGLE_ACCOUNT_CONFLICT') return L10n.text(locale, 'googleAccountConflictMsg');
   if (err.isUnreachable) return L10n.text(locale, 'serverUnavailableMsg');
   if (err.code === 'live_intake_disabled') return L10n.text(locale, 'accountNotAcceptedMsg');
   return err.message || L10n.text(locale, 'requestFailedMsg');

@@ -8,6 +8,7 @@ interface GoogleIdentity {
     client_id: string;
     callback: (response: { credential?: string }) => void;
     use_fedcm_for_button?: boolean;
+    use_fedcm_for_prompt?: boolean;
   }): void;
   renderButton(parent: HTMLElement, options: Record<string, string | number>): void;
 }
@@ -19,6 +20,27 @@ declare global {
     FvvAndroid?: { signInWithGoogle(clientId: string): void };
     /** Called by the Android app with a Google ID token, or with null when there is none. */
     fvvGoogleResult?: (credential: string | null, failed: boolean) => void;
+  }
+}
+
+interface PermissionsPolicyLike {
+  allowsFeature?: (feature: string) => boolean;
+}
+
+function canUseFedCm(): boolean {
+  try {
+    if (window.self !== window.top) return false;
+    const doc = document as Document & {
+      permissionsPolicy?: PermissionsPolicyLike;
+      featurePolicy?: PermissionsPolicyLike;
+    };
+    const policy = doc.permissionsPolicy ?? doc.featurePolicy;
+    if (policy?.allowsFeature) {
+      return Boolean(policy.allowsFeature('identity-credentials-get'));
+    }
+    return false;
+  } catch {
+    return false;
   }
 }
 
@@ -58,12 +80,14 @@ export function renderGoogleButton(
   locale: AppLocale,
   onCredential: (credential: string) => void
 ): void {
+  const allowFedCm = canUseFedCm();
   identity.initialize({
     client_id: clientId,
     callback: ({ credential }) => {
       if (credential) onCredential(credential);
     },
-    use_fedcm_for_button: true,
+    use_fedcm_for_button: allowFedCm,
+    use_fedcm_for_prompt: allowFedCm,
   });
   parent.replaceChildren();
   identity.renderButton(parent, {

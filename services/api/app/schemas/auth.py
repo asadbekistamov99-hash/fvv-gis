@@ -36,6 +36,18 @@ class GoogleLoginRequest(BaseModel):
     device_id: str = Field(default="unknown", max_length=200)
 
 
+def valid_uz_phone(value: str | None) -> str | None:
+    if not value or not value.strip():
+        return None
+    try:
+        parsed = phonenumbers.parse(value, "UZ")
+    except phonenumbers.NumberParseException as exc:
+        raise ValueError("Telefon raqami noto‘g‘ri") from exc
+    if parsed.country_code != 998 or not phonenumbers.is_valid_number(parsed):
+        raise ValueError("O‘zbekiston telefon raqamini kiriting")
+    return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
+
+
 class EmployeeApplicationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     login: str
@@ -54,19 +66,7 @@ class EmployeeApplicationRequest(BaseModel):
 
     _login = field_validator("login")(valid_login)
     _password = field_validator("password")(strong_password)
-
-    @field_validator("phone")
-    @classmethod
-    def valid_phone(cls, value: str | None) -> str | None:
-        if not value or not value.strip():
-            return None
-        try:
-            parsed = phonenumbers.parse(value, "UZ")
-        except phonenumbers.NumberParseException as exc:
-            raise ValueError("Telefon raqami noto‘g‘ri") from exc
-        if parsed.country_code != 998 or not phonenumbers.is_valid_number(parsed):
-            raise ValueError("O‘zbekiston telefon raqamini kiriting")
-        return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
+    _phone = field_validator("phone")(valid_uz_phone)
 
 
 class PasswordChangeRequest(BaseModel):

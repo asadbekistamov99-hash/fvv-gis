@@ -32,3 +32,4 @@ __pycache__/
 /data/
 /backups/
 /services/api/var/
+.fvv-data/

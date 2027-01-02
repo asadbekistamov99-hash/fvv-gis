@@ -1,6 +1,7 @@
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', '');
@@ -10,10 +11,100 @@ export default defineConfig(({ mode }) => {
     process.env.VITE_GOOGLE_MAPS_API_KEY ||
     process.env.GOOGLE_MAPS_API_KEY ||
     '';
-  const apiProxy = { '/api': env.API_PROXY_TARGET || 'http://127.0.0.1:8000' };
+  const apiProxy = env.API_PROXY_TARGET ? { '/api': env.API_PROXY_TARGET } : undefined;
 
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [
+      {
+        name: 'disable-hmr-ws-client',
+        apply: 'serve',
+        transform(code, id) {
+          if (id.includes('/vite/dist/client/client.mjs')) {
+            return code
+              .replace(
+                'async connect(handlers) {',
+                'async connect() { return; }, async _unusedConnect(handlers) {'
+              )
+              .replace(
+                'await wsTransport.disconnect();',
+                'return;'
+              )
+              .replace(
+                'wsTransport.send(data);',
+                'return;'
+              );
+          }
+          return null;
+        },
+      },
+      react(),
+      tailwindcss(),
+      VitePWA({
+        registerType: 'autoUpdate',
+        includeAssets: ['apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        manifest: {
+          id: '/',
+          name: 'FVV GIS',
+          short_name: 'FVV GIS',
+          description: 'O‘zbekiston infratuzilma va favqulodda xizmatlar GIS reyestri.',
+          theme_color: '#0b1220',
+          background_color: '#0b1220',
+          display: 'standalone',
+          start_url: '/',
+          scope: '/',
+          icons: [
+            {
+              src: '/pwa-192x192.png',
+              sizes: '192x192',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: '/pwa-512x512.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: '/pwa-maskable-512x512.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'maskable',
+            },
+          ],
+        },
+        workbox: {
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: ['**/assets/aistudio/**'],
+          navigateFallbackDenylist: [/^\/api\//, /^\/tiles\//],
+          runtimeCaching: [
+            {
+              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'google-fonts-cache',
+                expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365 },
+                cacheableResponse: { statuses: [0, 200] },
+              },
+            },
+            {
+              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'gstatic-fonts-cache',
+                expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365 },
+                cacheableResponse: { statuses: [0, 200] },
+              },
+            },
+          ],
+        },
+        devOptions: {
+          enabled: true,
+          type: 'module',
+        },
+      }),
+    ],
     resolve: {
       dedupe: ['react', 'react-dom'],
     },
@@ -36,8 +127,8 @@ export default defineConfig(({ mode }) => {
       host: '0.0.0.0',
       port: 3000,
       hmr: false,
-      proxy: apiProxy,
+      ...(apiProxy ? { proxy: apiProxy } : {}),
     },
-    preview: { proxy: apiProxy },
+    ...(apiProxy ? { preview: { proxy: apiProxy } } : {}),
   };
 });

@@ -1,5 +1,6 @@
 /** Server address compiled into the build; empty means the API is served from the page's own origin. */
-const API_ORIGIN = (import.meta.env?.VITE_API_URL ?? '').replace(/\/+$/, '');
+const RAW_API_URL = (import.meta.env?.VITE_API_URL ?? '').replace(/\/+$/, '');
+const API_BASE = RAW_API_URL.endsWith('/api/v1') ? RAW_API_URL : `${RAW_API_URL}/api/v1`;
 
 export class ApiError extends Error {
   constructor(
@@ -12,12 +13,18 @@ export class ApiError extends Error {
   }
 
   get isUnreachable(): boolean {
-    return this.status === 0 || this.status === 502 || this.status === 504;
+    return (
+      this.status === 0 ||
+      this.status === 502 ||
+      this.status === 504 ||
+      this.code === 'BACKEND_NOT_CONNECTED'
+    );
   }
 }
 
 export function toApiError(status: number, body: unknown): ApiError {
-  const detail = (body as { detail?: unknown } | null)?.detail;
+  const payload = body as { detail?: unknown; error?: unknown } | null;
+  const detail = payload?.detail;
   if (typeof detail === 'string') return new ApiError(status, `HTTP_${status}`, detail);
   if (Array.isArray(detail)) {
     const text = detail
@@ -25,6 +32,13 @@ export function toApiError(status: number, body: unknown): ApiError {
       .filter(Boolean)
       .join(' ');
     return new ApiError(status, 'VALIDATION_ERROR', text);
+  }
+  if (
+    detail === undefined &&
+    typeof payload?.error === 'string' &&
+    /missing authorization header/i.test(payload.error)
+  ) {
+    return new ApiError(status, 'BACKEND_NOT_CONNECTED', '');
   }
   const { code, message, fields } = (detail ?? {}) as {
     code?: string;
@@ -62,7 +76,7 @@ export async function callApi<T>(
   let response: Response;
   let body: unknown;
   try {
-    response = await fetch(`${API_ORIGIN}/api/v1${path}`, {
+    response = await fetch(`${API_BASE}${path}`, {
       method: init.method ?? 'GET',
       headers,
       body: isForm ? (init.body as FormData) : JSON.stringify(init.body),

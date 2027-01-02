@@ -9,6 +9,7 @@ import {
   Plus,
   PlusSquare,
   Route,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import { localizedCategoryName, localizedRegionName } from '../core/geoUtils';
@@ -23,6 +24,7 @@ import {
   resetEmployeePassword,
 } from '../data/adminUsersApi';
 import { ChangePasswordForm } from '../components/ChangePasswordForm';
+import { CreateEmployeeModal } from '../components/CreateEmployeeModal';
 import { useApp } from '../context/AppContext';
 import { AppRoute, REVIEW_LIFECYCLES, UserAccountEntity, accountHandle } from '../types/gis';
 import { ReportTriage } from '../components/ReportTriage';
@@ -79,6 +81,7 @@ export const AdminScreen: React.FC<{
 
   const [resetTarget, setResetTarget] = useState<UserAccountEntity | null>(null);
   const [issuedPassword, setIssuedPassword] = useState<{ login: string; password: string } | null>(null);
+  const [createEmployeeOpen, setCreateEmployeeOpen] = useState(false);
   const [tab, setTab] = useState<AdminTab>('objects');
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [subView, setSubView] = useState<AdminSubView>({ kind: 'dashboard' });
@@ -464,6 +467,20 @@ export const AdminScreen: React.FC<{
               {/* Tab 2: Users & Employee Applications */}
               {tab === 'users' && (
                 <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-[var(--ink-muted)]">
+                      {L10n.text(locale, 'employeeSignInAssignedHint')}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setCreateEmployeeOpen(true)}
+                      data-testid="admin_create_employee_button"
+                      className="h-10 px-3.5 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-95 shrink-0"
+                    >
+                      <UserPlus className="w-4 h-4" />
+                      <span>{L10n.text(locale, 'adminCreateEmployee')}</span>
+                    </button>
+                  </div>
                   {usersError && (
                     <ErrorPanel locale={locale} message={usersError} onRetry={() => void loadUsers()} />
                   )}
@@ -721,6 +738,21 @@ export const AdminScreen: React.FC<{
           </div>
         )}
       </ModalSheet>
+      <CreateEmployeeModal
+        open={createEmployeeOpen}
+        locale={locale}
+        regions={regions}
+        canAssignAdminRole={state.account?.role === 'super_administrator'}
+        onClose={() => setCreateEmployeeOpen(false)}
+        onCreated={async (result) => {
+          setCreateEmployeeOpen(false);
+          showMessage(`${L10n.text(locale, 'adminEmployeeCreatedMsg')} (${result.login})`);
+          if (result.temporaryPassword) {
+            setIssuedPassword({ login: result.login, password: result.temporaryPassword });
+          }
+          await loadUsers();
+        }}
+      />
     </div>
   );
 };

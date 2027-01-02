@@ -40,6 +40,7 @@
 }
 
 html.dark {
+  color-scheme: dark;
   --bg: #081320;
   --surface: #102136;
   --surface-elevated: #172d47;
@@ -59,6 +60,14 @@ html.dark {
   --error: #ff8a91;
   --error-container: #5d171e;
   --on-error-container: #ffdadf;
+}
+
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--ink);
+  -webkit-box-shadow: 0 0 0 1000px var(--bg) inset;
+  transition: background-color 5000s ease-in-out 0s;
 }
 
 body {
