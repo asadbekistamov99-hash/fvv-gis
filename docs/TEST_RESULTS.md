@@ -25,7 +25,7 @@
 - Google ID tokens were signed with a local key: wrong audience, issuer, expiry and signature were refused; Google's signature check itself ran unchanged.
 - Browser checks against a development server: a citizen signed in through a stand-in for Google's button and sent reports; Google unreachable and a bad token were explained; an employee applied, was approved, received a new password from the administrator and changed it; an administrator signed in with an authenticator. The registry, report, fieldwork and map checks below were repeated.
 - Google's real script loaded under the production Content-Security-Policy without violations. A sign-in with a real Google account was **not** checked: it needs the operator's client ID.
-- The Android app compiled (debug, Gradle 9.3.1). Its Google dialog was not run on a phone, and the web files bundled in it are still those of an older build.
+- The Android app compiled (debug, Gradle 9.3.1). Its Google dialog was not run on a phone. Since January 2027 it opens the live site instead of bundled files; that signed release build was not run on a phone either.
 
 ## Backend restoration — 2026-12-28 UTC
 

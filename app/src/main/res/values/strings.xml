@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">FVV GIS</string>
+    <string name="offline_page" formatted="false"><![CDATA[<meta name=\"viewport\" content=\"width=device-width\"><body style=\"background:#081320;color:#E6F2F6;font:18px sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;height:90vh;text-align:center;padding:0 24px\"><h2>Internet aloqasi yo‘q</h2><p>Aloqani tekshirib, qayta urinib ko‘ring. Shoshilinch holatda 112 ga qo‘ng‘iroq qiling.</p><a href=\"%s\" style=\"background:#5CE7F8;color:#00363E;padding:14px 28px;border-radius:12px;text-decoration:none;font-weight:bold\">Qayta urinish</a></body>]]></string>
 </resources>

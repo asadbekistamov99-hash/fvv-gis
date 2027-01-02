@@ -15,8 +15,8 @@ import android.webkit.JavascriptInterface
 import android.webkit.GeolocationPermissions
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -34,12 +34,14 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.GetCredentialResponse
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
-import androidx.webkit.WebViewAssetLoader
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import org.json.JSONObject
 
+/** Shows the live site, so an update of the site reaches the phone without a new APK. */
 class MainActivity : ComponentActivity() {
+
+    private val siteHost = Uri.parse(BuildConfig.SITE_URL).host
 
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
@@ -122,16 +124,11 @@ class MainActivity : ComponentActivity() {
             }
         )
 
-        webView.loadUrl("https://appassets.androidplatform.net/index.html")
+        webView.loadUrl(BuildConfig.SITE_URL)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureWebView(view: WebView) {
-        val assetLoader = WebViewAssetLoader.Builder()
-            .setDomain("appassets.androidplatform.net")
-            .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this))
-            .build()
-
         view.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -149,17 +146,21 @@ class MainActivity : ComponentActivity() {
         view.addJavascriptInterface(GoogleSignInBridge(), "FvvAndroid")
 
         view.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(
+            override fun onReceivedError(
                 v: WebView?,
-                request: WebResourceRequest?
-            ): WebResourceResponse? {
-                val url = request?.url ?: return null
-                if (url.host == "appassets.androidplatform.net" && url.path.isNullOrEmpty()) {
-                    return assetLoader.shouldInterceptRequest(
-                        Uri.parse("https://appassets.androidplatform.net/index.html")
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                // Happens before the first visit; afterwards the site opens from its own offline copy.
+                if (request?.isForMainFrame == true) {
+                    v?.loadDataWithBaseURL(
+                        null,
+                        getString(R.string.offline_page, BuildConfig.SITE_URL),
+                        "text/html",
+                        "utf-8",
+                        null
                     )
                 }
-                return assetLoader.shouldInterceptRequest(url)
             }
 
             override fun shouldOverrideUrlLoading(
@@ -175,9 +176,7 @@ class MainActivity : ComponentActivity() {
                     }
                     return true
                 }
-                if ((scheme == "http" || scheme == "https") &&
-                    uri.host != "appassets.androidplatform.net"
-                ) {
+                if (scheme == "http" || (scheme == "https" && uri.host != siteHost)) {
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW, uri))
                     } catch (_: ActivityNotFoundException) {

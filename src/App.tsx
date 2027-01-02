@@ -189,6 +189,28 @@ export const App: React.FC = () => {
   const isMapScreen = currentRoute.name === 'map' && !leaseBlocked;
 
   const renderScreen = () => {
+    // No grant yet: the registry of someone who has just signed in is still on its way.
+    if (leaseBlocked && state.leaseExpiresAtMs === 0 && !state.isEffectiveOffline) {
+      return (
+        <div
+          role="status"
+          data-testid="registry_loading"
+          className="h-full flex flex-col items-center justify-center gap-4 p-6 text-center"
+        >
+          <RefreshCw className="w-10 h-10 animate-spin text-[var(--primary)]" />
+          <p className="text-base font-semibold text-[var(--ink)]">
+            {L10n.pick(locale, 'Reyestr yuklanmoqda…', 'Реестр загружается…', 'Loading the registry…')}
+          </p>
+          <button
+            type="button"
+            onClick={renewLease}
+            className="min-h-[44px] px-4 text-sm font-bold text-[var(--primary)] cursor-pointer"
+          >
+            {L10n.text(locale, 'retry')}
+          </button>
+        </div>
+      );
+    }
     if (leaseBlocked) {
       return (
         <ErrorPanel

@@ -97,8 +97,8 @@ scripts/dev-api                     # migratsiya, demo ma’lumot, DB rollari va
 ```
 
 - Veb-ilova: boshqa terminalda `npm run dev`; `/api` so‘rovlari `:8000` ga uzatiladi (`API_PROXY_TARGET` bilan o‘zgaradi)
-- Alohida domen yoki Android uchun build oldidan `VITE_API_URL`ni bering va shu manzilni serverda `CORS_ORIGINS`ga qo‘shing (Android: `https://appassets.androidplatform.net`)
-- Android ilova: `VITE_API_URL=https://gis.example.uz npm run build && rsync -a --delete dist/ app/src/main/assets/`, keyin Gradle 9.3+ va Android SDK 36 bilan `gradle :app:assembleRelease`. Google kirishi telefonning o‘z oynasida ochiladi: o‘sha Google loyihasida paket nomi va imzo SHA-1 bilan **Android** turidagi client ID ham yarating
+- API alohida domenda bo‘lsa, build oldidan `VITE_API_URL`ni bering va sayt manzilini serverda `CORS_ORIGINS`ga qo‘shing
+- Android ilova: jonli saytni ochadi, shuning uchun sayt yangilansa APK’ni qayta yig‘ish shart emas. Gradle 9.3+ va Android SDK 36 bilan `gradle :app:assembleRelease -PsiteUrl=https://gis.example.uz/`; imzo kaliti `FVV_KEYSTORE` va `FVV_KEYSTORE_PASSWORD` orqali beriladi. Google kirishi telefonning o‘z oynasida ochiladi: o‘sha Google loyihasida paket nomi va imzo SHA-1 bilan **Android** turidagi client ID ham yarating
 - API hujjatlari: `http://localhost:8000/docs`
 - Konteynerda API va veb-ilova: `scripts/dev-api` bir marta ishlagandan so‘ng uni to‘xtating (Ctrl+C), keyin `scripts/compose --profile gateway up -d --build` → `http://localhost:8080`
 - Testlar (PostGIS kerak): `cd services/api && uv run --env-file ../../.env pytest -q`; skriptlar: `python scripts/test_operations.py`
