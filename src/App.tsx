@@ -404,7 +404,7 @@ export const App: React.FC = () => {
       </div>
 
       {/* Bottom Navigation Bar (< md) */}
-      <nav className="md:hidden h-16 shrink-0 border-t border-[var(--outline)]/45 bg-[var(--surface)] grid grid-cols-5 px-1 z-20">
+      <nav className="md:hidden h-16 shrink-0 border-t border-[var(--outline)]/45 bg-[var(--surface)] grid grid-flow-col auto-cols-fr px-1 z-20">
         {navItems.map((item) => {
           const active = currentRoute.name === item.id;
           const Icon = item.Icon;
@@ -419,7 +419,7 @@ export const App: React.FC = () => {
               }`}
             >
               <Icon className="w-4 h-4" />
-              <span className="truncate max-w-full px-1">{L10n.text(locale, item.labelKey)}</span>
+              <span className="truncate max-w-full px-0.5">{L10n.text(locale, item.labelKey)}</span>
             </button>
           );
         })}
