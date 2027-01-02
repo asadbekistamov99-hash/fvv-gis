@@ -42,12 +42,10 @@ export const ProfileScreen: React.FC<{
     setDarkTheme,
     updateProfileName,
     logout,
-    lockAdminPanel,
     deleteAccount,
     showMessage,
   } = useApp();
   const locale = state.locale;
-  const adminAccount = adminUnlocked ? adminSession.getAccount() : null;
 
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [nameInput, setNameInput] = useState(state.account?.fullName ?? '');
@@ -97,33 +95,6 @@ export const ProfileScreen: React.FC<{
                   <StatusPill value={state.account.employeeStatus} locale={locale} />
                 </div>
               )}
-            </div>
-          </div>
-        ) : adminAccount ? (
-          <div className="space-y-3">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <BrandLogo size="md" />
-                <div className="min-w-0">
-                  <h3 className="font-display text-lg font-extrabold text-[var(--ink)] truncate">
-                    {adminAccount.fullName}
-                  </h3>
-                  <p className="text-xs font-mono text-[var(--ink-muted)] truncate">
-                    {accountHandle(adminAccount)}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={lockAdminPanel}
-                className="min-h-[40px] px-3 rounded-xl border border-[var(--outline)] text-xs font-bold text-[var(--ink)] inline-flex items-center gap-1.5 hover:bg-[var(--surface-elevated)] cursor-pointer shrink-0 whitespace-nowrap"
-              >
-                <LogOut className="w-4 h-4 shrink-0" />
-                <span>{L10n.text(locale, 'logout')}</span>
-              </button>
-            </div>
-            <div className="divide-y divide-[var(--outline)]/35">
-              <DataRowView label="Role" value={adminAccount.role} />
             </div>
           </div>
         ) : (
@@ -271,15 +242,18 @@ export const ProfileScreen: React.FC<{
             <span>{L10n.text(locale, 'logout')}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setDeleteDialogOpen(true)}
-            data-testid="profile_delete_button"
-            className="w-full h-12 rounded-xl bg-[var(--error-container)]/65 text-[var(--on-error-container)] text-sm font-bold flex items-center justify-center gap-2 hover:opacity-90 cursor-pointer"
-          >
-            <Trash2 className="w-4 h-4" />
-            <span>{L10n.text(locale, 'deleteAccount')}</span>
-          </button>
+          {/* Another administrator has to close an administrator's account. */}
+          {!adminUnlocked && (
+            <button
+              type="button"
+              onClick={() => setDeleteDialogOpen(true)}
+              data-testid="profile_delete_button"
+              className="w-full h-12 rounded-xl bg-[var(--error-container)]/65 text-[var(--on-error-container)] text-sm font-bold flex items-center justify-center gap-2 hover:opacity-90 cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>{L10n.text(locale, 'deleteAccount')}</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -325,7 +299,7 @@ export const ProfileScreen: React.FC<{
       >
         <ChangePasswordForm
           locale={locale}
-          session={userSession}
+          session={adminUnlocked ? adminSession : userSession}
           onChanged={() => {
             setPasswordModalOpen(false);
             showMessage(L10n.text(locale, 'passwordChangedMsg'));

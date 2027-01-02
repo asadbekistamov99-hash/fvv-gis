@@ -142,6 +142,7 @@ export const App: React.FC = () => {
   const navItems: NavTabItem[] = useMemo(() => {
     if (state.isEmployee) {
       return [
+        { id: 'home', route: { name: 'home' }, labelKey: 'home', Icon: Home },
         { id: 'map', route: { name: 'map' }, labelKey: 'map', Icon: MapIcon },
         { id: 'registry', route: { name: 'registry' }, labelKey: 'registry', Icon: ListChecks },
         ...(canAccountEditObjects(state.account)

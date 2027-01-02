@@ -208,7 +208,6 @@ interface AppContextValue {
   toggleOfflineAreaPauseResume: (areaId: number) => void;
   deleteOfflineArea: (areaId: number, onDeleted: () => void) => void;
 
-  lockAdminPanel: () => void;
   updateCitizenReportStatus: (reportId: string, status: string, resolution: string | null) => void;
 }
 
@@ -788,13 +787,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateProfileName = useCallback(
     async (newName: string) => {
       try {
-        await userSession.updateFullName(newName.trim());
+        await (adminUnlocked ? adminSession : userSession).updateFullName(newName.trim());
         setMessage(L10n.text(store.preferences.locale, 'profileUpdatedMsg'));
       } catch (err) {
         showApiError(err);
       }
     },
-    [showApiError, store.preferences.locale]
+    [adminUnlocked, showApiError, store.preferences.locale]
   );
 
   const dropLease = useCallback(() => {
@@ -806,6 +805,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logout = useCallback(
     (onDone: () => void) => {
+      void adminSession.signOut();
       void userSession.signOut();
       dropLease();
       onDone();
@@ -1207,11 +1207,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [allObjects, incidents, store.syncedIds, syncQueue]
   );
 
-  const lockAdminPanel = useCallback(() => {
-    void adminSession.signOut();
-    setMessage(L10n.text(store.preferences.locale, 'adminClosedMsg'));
-  }, [store.preferences.locale]);
-
   const updateCitizenReportStatus = useCallback(
     async (reportId: string, status: string, resolution: string | null) => {
       const locale = store.preferences.locale;
@@ -1276,7 +1271,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     markAllNotificationsRead,
     getObjectById,
     ...offlineAreaActions,
-    lockAdminPanel,
     updateCitizenReportStatus,
   };
 

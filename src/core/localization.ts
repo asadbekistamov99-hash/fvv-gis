@@ -843,11 +843,6 @@ const STRINGS: Record<string, Record<AppLocale, string>> = {
     ru: 'Назад в админ-панель',
     en: 'Back to admin panel',
   },
-  adminClosedMsg: {
-    uz: 'Administrator hisobidan chiqildi.',
-    ru: 'Выполнен выход из учётной записи администратора.',
-    en: 'Signed out of the administrator account.',
-  },
   adminPasswordRequiredHint: {
     uz: 'Yopilgandan so‘ng qayta kirish parol va autentifikator bilan amalga oshiriladi',
     ru: 'После закрытия для входа снова нужны пароль и аутентификатор',
