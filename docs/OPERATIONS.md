@@ -27,7 +27,7 @@ scripts/compose run -T --rm --no-deps api python -m app.cli import-regions --fil
 - Birinchi buyruq qaytargan tashkilot IDsini `.env`dagi `REGISTRATION_ORGANIZATION_IDS`ga yozing va `scripts/deploy`ni qayta bering.
 - `viloyatlar.geojson` — vakolatli organ tasdiqlagan WGS84 chegaralar; har bir hududda `UZ-TK`, `UZ-SA` kabi ISO kodi (`id`, `ISO3166-2`, `iso_3166_2` yoki `shapeISO`) bo‘lsin. Chegarasi yuklanmagan viloyatga haqiqiy obyekt qabul qilinmaydi.
 - `create-admin` vaqtinchalik parolni bir marta ko‘rsatadi. Parolni o‘zingiz tanlash uchun `--ask-password` qo‘shing: buyruq parolni so‘raydi, u ekranga va buyruqlar tarixiga chiqmaydi. `reset-password` ham shuni qabul qiladi.
-- Administrator saytda “Kirish” → “Xodim” orqali login va parol bilan kiradi, birinchi kirishda autentifikator ilovasini ulaydi va to‘g‘ridan-to‘g‘ri boshqaruv paneliga o‘tadi. Parolni paneldagi kalit belgisi orqali almashtiradi.
+- Administrator saytda “Kirish” orqali login va parol bilan kiradi, birinchi kirishda autentifikator ilovasini ulaydi. Boshqaruv paneli “Profil → Admin panel”da; parol ham profilda almashtiriladi.
 - Administrator parolini unutsa yoki telefonini yo‘qotsa: `scripts/compose run --rm --no-deps api python -m app.cli reset-password --login admin --reset-mfa` (`--reset-mfa` faqat autentifikator yo‘qolganda).
 - SMS bilan ishlagan eski versiyadan yangilanganda xodimlarning logini ularning eski telefon raqami (`+998…`) bo‘ladi; parolni administrator beradi. Birinchi administratorga yuqoridagi buyruq bilan yangi parol oling.
 - Yangilash: yangi kodni oling va `scripts/deploy`ni qayta bering. Ma’lumot va sozlamalar saqlanadi.
