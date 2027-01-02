@@ -23,6 +23,8 @@ class PasswordLoginRequest(BaseModel):
     login: str = Field(min_length=1, max_length=80)
     password: str = Field(min_length=1, max_length=128)
     device_id: str = Field(default="unknown", max_length=200)
+    # Which sign-in form was used; the site keeps administrators on a form of their own.
+    audience: Literal["employee", "admin"] | None = None
 
     @field_validator("login")
     @classmethod

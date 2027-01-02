@@ -202,6 +202,7 @@ class CreateEmployeeRequest(BaseModel):
     password: str | None = Field(default=None, max_length=128)
     full_name: str = Field(min_length=2, max_length=200)
     phone: str | None = None
+    email: str | None = Field(default=None, max_length=320, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
     department: str = Field(default="", max_length=200)
     role: str = "verified_employee"
     region_id: str | None = None
@@ -251,6 +252,7 @@ def create_employee(body: CreateEmployeeRequest, db: Db, user: Actor):
         password_hash=hash_password(chosen),
         full_name=body.full_name.strip(),
         phone=body.phone,
+        email=body.email,
         role=body.role,
         employee_status="verified",
         region_id=body.region_id,

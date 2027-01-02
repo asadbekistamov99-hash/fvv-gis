@@ -310,18 +310,36 @@ def test_administrator_creates_employee_with_login_and_password(client, db):
     custom = create({
         "login": "tayinlangan",
         "password": "Assigned2026",
+        "email": "xodim@example.test",
         "full_name": "Tayinlangan Xodim",
         "role": "infrastructure_inspector",
         "region_id": "UZ-NW",
     })
     assert custom.status_code == 201, custom.text
     assert custom.json()["temporary_password"] is None
+    assert db.get(User, custom.json()["id"]).email == "xodim@example.test"
+    assert create({"login": "bad.email", "full_name": "Bad Email", "email": "xodim"}).status_code == 422
     assert sign_in(client, "tayinlangan", "Assigned2026").status_code == 200
 
     assert create({"login": "yangi.xodim", "full_name": "Duplicate"}).status_code == 409
     assert create({"login": "weak.pass", "password": "short", "full_name": "Weak Pass"}).status_code == 422
     assert create({"login": "esc.admin", "full_name": "Escalated", "role": "system_administrator"}).status_code == 403
     assert create({"login": "blocked.by.role", "full_name": "Blocked"}, by=employee_headers).status_code == 403
+
+
+def test_each_sign_in_form_takes_only_its_own_accounts(client, db):
+    admin, employee = staff(db, "super_administrator"), staff(db)
+    db.commit()
+
+    def via(audience, login, password=PASSWORD):
+        return client.post("/api/v1/auth/login", json={"login": login, "password": password, "device_id": "qa", "audience": audience})
+
+    assert via("employee", employee.login).status_code == 200
+    assert via("admin", admin.login).json()["mfa_required"]
+    assert via("employee", admin.login).json()["detail"]["code"] == "ADMIN_USE_DEDICATED_LOGIN"
+    assert via("admin", employee.login).json()["detail"]["code"] == "ADMIN_ROLE_REQUIRED"
+    # The role is not revealed to someone who does not know the password.
+    assert via("employee", admin.login, "notogri1").json()["detail"]["code"] == "invalid_credentials"
 
 
 def test_device_logout_revokes_access_and_refresh(client):

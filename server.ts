@@ -1,3 +1,7 @@
+/**
+ * Preview server for Google AI Studio: one JSON file, demo objects, no authenticator codes.
+ * The site's real API is services/api (on Vercel through api/index.py).
+ */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -34,7 +38,7 @@ const GOOGLE_CLIENT_ID = resolveGoogleClientId();
 const ENV_ADMIN_LOGIN = (process.env.ADMIN_LOGIN || '').trim().toLowerCase() || 'admin';
 const ENV_ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || '').trim();
 const SUPER_ADMIN_EMAILS = new Set(
-  (process.env.SUPER_ADMIN_EMAILS || 'asadbekistamov99@gmail.com')
+  (process.env.SUPER_ADMIN_EMAILS || '')
     .split(',')
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean)
@@ -187,7 +191,7 @@ interface StoredRoute {
   requested_by_name: string;
   region_id: string;
   geometry: { type: 'LineString'; coordinates: [number, number][] };
-  steps: { instruction: string; distance_m: number; duration_s: number }[];
+  steps: { name: string; distance_m: number; duration_s: number; maneuver: Record<string, unknown> }[];
   distance_m: number;
   duration_s: number;
   status: 'requested' | 'approved' | 'withdrawn';
@@ -535,7 +539,8 @@ function hasAnyAdmin(): boolean {
 }
 
 function isBootstrapRequired(): boolean {
-  return !ENV_ADMIN_PASSWORD && !hasAnyAdmin();
+  // Otherwise whoever opens a new site first would become its administrator.
+  return process.env.ALLOW_ADMIN_SETUP === 'true' && !ENV_ADMIN_PASSWORD && !hasAnyAdmin();
 }
 
 function serializeUser(u: StoredUser) {
@@ -785,24 +790,100 @@ function safeUploadPath(storedName: string): string | null {
   return resolved;
 }
 
-function buildRouteGeometry(origin: [number, number], dest: [number, number]) {
-  const dist = Math.round(haversineMeters(origin, dest) * 1.25);
-  const duration = Math.max(60, Math.round(dist / 11));
-  const midLon = (origin[0] + dest[0]) / 2 + (dest[1] - origin[1]) * 0.08;
-  const midLat = (origin[1] + dest[1]) / 2 - (dest[0] - origin[0]) * 0.04;
+const OSRM_URL = (process.env.OSRM_URL || 'https://routing.openstreetmap.de/routed-car').replace(/\/+$/, '');
+const MAX_DISTANCE_TO_ROAD_M = 1000;
+
+class RoutingError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) {
+    super(message);
+  }
+}
+
+/** Distances come only from real road data; without it the caller gets an error, never an estimate. */
+async function askOsrm<T extends { code?: string }>(
+  service: 'route' | 'table',
+  points: [number, number][],
+  params: Record<string, string>
+): Promise<T> {
+  const coordinates = points.map(([lon, lat]) => `${lon},${lat}`).join(';');
+  try {
+    const response = await fetch(
+      `${OSRM_URL}/${service}/v1/driving/${coordinates}?${new URLSearchParams(params)}`,
+      { signal: AbortSignal.timeout(10_000) }
+    );
+    if (!response.ok && response.status !== 400) throw new Error(`HTTP ${response.status}`);
+    return (await response.json()) as T;
+  } catch {
+    throw new RoutingError(503, 'ROUTING_UNAVAILABLE', 'Yo‘l masofasini hisoblash xizmati hozir mavjud emas.');
+  }
+}
+
+async function roadRoute(origin: [number, number], dest: [number, number]) {
+  interface Step {
+    name?: string;
+    distance: number;
+    duration: number;
+    maneuver?: Record<string, unknown>;
+  }
+  const result = await askOsrm<{
+    code?: string;
+    routes?: {
+      geometry: { type: 'LineString'; coordinates: [number, number][] };
+      distance: number;
+      duration: number;
+      legs: { steps?: Step[] }[];
+    }[];
+  }>('route', [origin, dest], {
+    overview: 'full',
+    geometries: 'geojson',
+    steps: 'true',
+    radiuses: `${MAX_DISTANCE_TO_ROAD_M};${MAX_DISTANCE_TO_ROAD_M}`,
+  });
+  const route = result.code === 'Ok' ? result.routes?.[0] : undefined;
+  if (!route) {
+    throw new RoutingError(422, 'NO_ROAD', 'Bu nuqtalar orasida avtomobil yo‘li topilmadi');
+  }
   return {
-    geometry: {
-      type: 'LineString' as const,
-      coordinates: [origin, [midLon, midLat], dest] as [number, number][],
-    },
-    steps: [
-      { instruction: 'Asosiy yo‘nalish bo‘yicha harakatlaning', distance_m: Math.round(dist * 0.6), duration_s: Math.round(duration * 0.6) },
-      { instruction: 'Manzil hududiga buriling', distance_m: Math.round(dist * 0.4), duration_s: Math.round(duration * 0.4) },
-    ],
-    distance_m: dist,
-    duration_s: duration,
-    source_date: nowIso().slice(0, 10),
+    geometry: route.geometry,
+    steps: route.legs.flatMap((leg) =>
+      (leg.steps ?? []).map((step) => ({
+        name: step.name ?? '',
+        distance_m: step.distance,
+        duration_s: step.duration,
+        maneuver: step.maneuver ?? {},
+      }))
+    ),
+    distance_m: route.distance,
+    duration_s: route.duration,
+    source_date: 'unknown',
   };
+}
+
+async function roadDistances(origin: [number, number], places: [number, number][]) {
+  const result = await askOsrm<{
+    code?: string;
+    sources?: { distance: number }[];
+    destinations?: { distance: number }[];
+    distances?: (number | null)[][];
+    durations?: (number | null)[][];
+  }>('table', [origin, ...places], {
+    sources: '0',
+    destinations: places.map((_, i) => i + 1).join(';'),
+    annotations: 'distance,duration',
+  });
+  const onRoad = (result.sources?.[0]?.distance ?? Infinity) <= MAX_DISTANCE_TO_ROAD_M;
+  return places.map((_, i) => {
+    const distance = result.distances?.[0]?.[i];
+    const duration = result.durations?.[0]?.[i];
+    const offRoad = (result.destinations?.[i]?.distance ?? Infinity) > MAX_DISTANCE_TO_ROAD_M;
+    if (!onRoad || offRoad || distance == null || duration == null) return null;
+    return { distance_m: distance, duration_s: duration };
+  });
+}
+
+function sendRoutingError(res: Response, err: unknown): void {
+  if (err instanceof RoutingError) detailError(res, err.status, err.code, err.message);
+  else detailError(res, 500, 'SERVER_ERROR', 'Unexpected routing error');
 }
 
 function createApiRouter(): express.Router {
@@ -860,7 +941,7 @@ function createApiRouter(): express.Router {
     res.json({ features: slice, total: publicObjs.length });
   });
 
-  api.post('/public/directions', (req, res) => {
+  api.post('/public/directions', async (req, res) => {
     const origin = req.body?.origin as { lat?: number; lon?: number } | undefined;
     const dest = req.body?.destination as { lat?: number; lon?: number } | undefined;
     if (
@@ -871,22 +952,32 @@ function createApiRouter(): express.Router {
       detailError(res, 422, 'INVALID_COORDS', 'Valid origin and destination required');
       return;
     }
-    res.json(buildRouteGeometry([origin.lon!, origin.lat!], [dest.lon!, dest.lat!]));
+    try {
+      res.json(await roadRoute([origin.lon!, origin.lat!], [dest.lon!, dest.lat!]));
+    } catch (err) {
+      sendRoutingError(res, err);
+    }
   });
 
-  api.post('/public/road-distances', (req, res) => {
-    const origin = req.body?.origin as { lat?: number; lon?: number } | undefined;
-    const destinations = Array.isArray(req.body?.destinations) ? req.body.destinations : [];
-    if (!origin || !Number.isFinite(origin.lat) || !Number.isFinite(origin.lon)) {
-      detailError(res, 422, 'INVALID_COORDS', 'Valid origin required');
+  api.post('/public/road-distances', async (req, res) => {
+    const isPlace = (p: { lat?: number; lon?: number } | undefined) =>
+      Boolean(p) && Number.isFinite(p!.lat) && Number.isFinite(p!.lon);
+    const origin = req.body?.origin as { lat: number; lon: number } | undefined;
+    const destinations = (Array.isArray(req.body?.destinations) ? req.body.destinations : []) as {
+      lat: number;
+      lon: number;
+    }[];
+    if (!isPlace(origin) || destinations.length < 1 || destinations.length > 10 || !destinations.every(isPlace)) {
+      detailError(res, 422, 'INVALID_COORDS', 'Valid origin and 1-10 destinations required');
       return;
     }
-    const items = destinations.slice(0, 50).map((d: { lat?: number; lon?: number }) => {
-      if (!d || !Number.isFinite(d.lat) || !Number.isFinite(d.lon)) return null;
-      const dist = Math.round(haversineMeters([origin.lon!, origin.lat!], [d.lon!, d.lat!]) * 1.25);
-      return { distance_m: dist, duration_s: Math.max(30, Math.round(dist / 11)) };
-    });
-    res.json({ items });
+    try {
+      res.json({
+        items: await roadDistances([origin!.lon, origin!.lat], destinations.map((d) => [d.lon, d.lat])),
+      });
+    } catch (err) {
+      sendRoutingError(res, err);
+    }
   });
 
   // One-time first-run administrator setup (locks permanently once claimed or if ADMIN_PASSWORD env var is set)
@@ -1663,7 +1754,7 @@ function createApiRouter(): express.Router {
     res.json({ items });
   });
 
-  api.post('/routes', requireEmployee, (req: AuthRequest, res) => {
+  api.post('/routes', requireEmployee, async (req: AuthRequest, res) => {
     const user = req.authUser!;
     const obj = store.objects.find((o) => o.id === req.body?.destination_object_id && !o.archived);
     if (!obj) {
@@ -1676,7 +1767,13 @@ function createApiRouter(): express.Router {
       detailError(res, 422, 'INVALID_COORDS', 'Valid origin and destination coordinates required');
       return;
     }
-    const geom = buildRouteGeometry(origin, dest);
+    let geom: Awaited<ReturnType<typeof roadRoute>>;
+    try {
+      geom = await roadRoute(origin, dest);
+    } catch (err) {
+      sendRoutingError(res, err);
+      return;
+    }
     const route: StoredRoute = {
       id: crypto.randomUUID(),
       destination_object_id: obj.id,

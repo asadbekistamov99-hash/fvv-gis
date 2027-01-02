@@ -33,3 +33,5 @@ __pycache__/
 /backups/
 /services/api/var/
 .fvv-data/
+# npm's package-lock.json is the one lock file
+/bun.lock

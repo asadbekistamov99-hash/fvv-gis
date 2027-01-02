@@ -1279,10 +1279,10 @@ const STRINGS: Record<string, Record<AppLocale, string>> = {
     en: 'You are offline — showing saved data.',
   },
   orDivider: { uz: 'yoki', ru: 'или', en: 'or' },
-  googleEmailOptional: {
-    uz: 'Google email (ixtiyoriy — Google orqali kirish uchun)',
-    ru: 'Google email (необязательно — для входа через Google)',
-    en: 'Google email (optional — for Google sign-in)',
+  emailOptional: {
+    uz: 'Email (ixtiyoriy)',
+    ru: 'Email (необязательно)',
+    en: 'Email (optional)',
   },
   emailAlreadyExistsMsg: {
     uz: 'Bu email boshqa xodim hisobiga allaqachon biriktirilgan.',

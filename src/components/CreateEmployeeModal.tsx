@@ -278,7 +278,7 @@ export const CreateEmployeeModal: React.FC<{
 
         <div>
           <label htmlFor="create-emp-email" className="block text-xs font-semibold text-[var(--ink-muted)] mb-1">
-            {L10n.text(locale, 'googleEmailOptional')}
+            {L10n.text(locale, 'emailOptional')}
           </label>
           <input
             id="create-emp-email"

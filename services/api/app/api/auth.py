@@ -158,6 +158,10 @@ def login(payload: PasswordLoginRequest, db: Session = Depends(get_db)):
         db.commit()
         raise error(401, "invalid_credentials", "Login yoki parol noto‘g‘ri")
     intake_allowed(user.is_synthetic)
+    if payload.audience == "employee" and user.role in ADMIN_ROLES:
+        raise error(403, "ADMIN_USE_DEDICATED_LOGIN", "Administrator “Admin panel” tugmasi orqali kiradi")
+    if payload.audience == "admin" and user.role not in ADMIN_ROLES:
+        raise error(403, "ADMIN_ROLE_REQUIRED", "Bu oyna faqat administratorlar uchun")
     if user.role in ADMIN_ROLES or user.mfa_enabled:
         return start_mfa(db, user)
     result = issue_session(db, user, payload.device_id)
